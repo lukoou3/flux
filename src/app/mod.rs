@@ -1,6 +1,7 @@
-use std::path::PathBuf;
+﻿use std::path::PathBuf;
 
 use crate::config;
+use crate::core::parse_schema;
 use crate::error::Result;
 use crate::runtime::Graph;
 
@@ -16,6 +17,14 @@ pub fn run() -> Result<()> {
         app_config.sinks.len(),
         app_config.active_sink_names().len()
     );
+    for (name, source) in &app_config.sources {
+        let schema = parse_schema(&source.schema)?;
+        println!("source schema {name}: {schema}");
+    }
+    for (name, lookup) in &app_config.lookups {
+        let schema = parse_schema(&lookup.schema)?;
+        println!("lookup schema {name}: {schema}");
+    }
     for line in graph.display_lines() {
         println!("{line}");
     }

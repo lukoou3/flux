@@ -10,6 +10,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::core::parse_schema;
 use crate::error::{Error, Result};
 
 pub use format::*;
@@ -35,16 +36,12 @@ pub struct AppConfig {
 impl AppConfig {
     pub fn validate(&self) -> Result<()> {
         for (name, source) in &self.sources {
-            if source.schema.trim().is_empty() {
-                return Err(Error::message(format!("source '{name}' has empty schema")));
-            }
+            parse_schema_with_context("source", name, &source.schema)?;
             source.inner.validate()?;
         }
 
         for (name, lookup) in &self.lookups {
-            if lookup.schema.trim().is_empty() {
-                return Err(Error::message(format!("lookup '{name}' has empty schema")));
-            }
+            parse_schema_with_context("lookup", name, &lookup.schema)?;
             lookup.inner.validate()?;
         }
 
@@ -100,4 +97,10 @@ pub fn load_from_path(path: impl AsRef<Path>) -> Result<AppConfig> {
     let config: AppConfig = serde_yaml::from_str(&content)?;
     config.validate()?;
     Ok(config)
+}
+
+fn parse_schema_with_context(kind: &str, name: &str, schema: &str) -> Result<()> {
+    parse_schema(schema)
+        .map(|_| ())
+        .map_err(|err| Error::message(format!("invalid {kind} '{name}' schema '{schema}': {err}")))
 }
