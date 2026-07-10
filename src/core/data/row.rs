@@ -1,4 +1,4 @@
-﻿use std::fmt::{Debug, Display, Formatter};
+use std::fmt::{Debug, Display, Formatter};
 use std::sync::Arc;
 
 use crate::core::data::Value;

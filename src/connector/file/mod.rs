@@ -1,4 +1,4 @@
-﻿mod lookup;
+mod lookup;
 mod source;
 
 pub use lookup::*;

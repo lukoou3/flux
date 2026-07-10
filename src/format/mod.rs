@@ -1,4 +1,4 @@
-﻿//! Row decoders and encoders for configured data formats.
+//! Row decoders and encoders for configured data formats.
 
 pub mod csv;
 pub mod decoder;

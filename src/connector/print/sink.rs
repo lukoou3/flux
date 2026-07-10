@@ -1,4 +1,4 @@
-﻿use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 
 use crate::config::{FormatConfig, SinkConfig, SinkOuter, SinkProvider};
 use crate::connector::Sink;

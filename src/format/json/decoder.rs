@@ -1,1 +1,1 @@
-﻿//! JSON row decoder implementation will live here.
+//! JSON row decoder implementation will live here.

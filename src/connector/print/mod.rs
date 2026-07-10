@@ -1,3 +1,3 @@
-﻿mod sink;
+mod sink;
 
 pub use sink::*;

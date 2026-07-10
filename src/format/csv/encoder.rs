@@ -1,1 +1,1 @@
-﻿//! CSV row encoder implementation will live here.
+//! CSV row encoder implementation will live here.

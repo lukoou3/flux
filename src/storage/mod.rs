@@ -1,1 +1,1 @@
-﻿//! Persistent storage adapters for recovery and snapshots.
+//! Persistent storage adapters for recovery and snapshots.

@@ -1,4 +1,4 @@
-﻿pub mod decoder;
+pub mod decoder;
 pub mod encoder;
 
 pub use decoder::*;

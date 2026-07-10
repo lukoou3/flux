@@ -1,4 +1,4 @@
-﻿//! Transform operators such as query, router, execute, lookup, and aggregate.
+//! Transform operators such as query, router, execute, lookup, and aggregate.
 
 use crate::core::RowRef;
 use crate::error::Result;

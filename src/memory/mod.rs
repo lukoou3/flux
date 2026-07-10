@@ -1,1 +1,1 @@
-﻿//! Built-in shared in-process memory tables.
+//! Built-in shared in-process memory tables.

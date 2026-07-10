@@ -1,4 +1,4 @@
-﻿//! Runtime DAG, routing, scheduling, and operator lifecycle.
+//! Runtime DAG, routing, scheduling, and operator lifecycle.
 
 pub mod graph;
 pub mod runner;

@@ -1,4 +1,4 @@
-﻿//! External connectors: sources, sinks, and lookups.
+//! External connectors: sources, sinks, and lookups.
 
 pub mod file;
 pub mod lookup;

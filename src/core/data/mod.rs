@@ -1,4 +1,4 @@
-﻿mod joined;
+mod joined;
 mod row;
 mod value;
 

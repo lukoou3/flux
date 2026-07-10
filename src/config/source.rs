@@ -1,4 +1,4 @@
-﻿use std::fmt::Debug;
+use std::fmt::Debug;
 
 use dyn_clone::DynClone;
 use serde::{Deserialize, Serialize};

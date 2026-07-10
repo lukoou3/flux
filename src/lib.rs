@@ -1,4 +1,4 @@
-﻿pub mod app;
+pub mod app;
 pub mod config;
 pub mod connector;
 pub mod core;

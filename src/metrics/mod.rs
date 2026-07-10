@@ -1,1 +1,1 @@
-﻿//! Runtime counters, timings, and diagnostics.
+//! Runtime counters, timings, and diagnostics.

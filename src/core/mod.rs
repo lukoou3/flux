@@ -1,4 +1,4 @@
-﻿//! Shared data model and SQL execution primitives.
+//! Shared data model and SQL execution primitives.
 
 pub mod data;
 pub mod schema;

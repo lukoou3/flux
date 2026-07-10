@@ -1,4 +1,4 @@
-﻿use crate::core::Row;
+use crate::core::Row;
 use crate::error::Result;
 
 pub trait Sink: Send {

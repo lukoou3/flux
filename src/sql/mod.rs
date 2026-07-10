@@ -1,1 +1,1 @@
-﻿//! SQL/DSL parser and planner frontend.
+//! SQL/DSL parser and planner frontend.

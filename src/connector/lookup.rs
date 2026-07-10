@@ -1,1 +1,1 @@
-﻿//! Lookup connector runtime trait lives here.
+//! Lookup connector runtime trait lives here.
