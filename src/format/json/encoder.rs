@@ -1,4 +1,4 @@
-use serde_json::Value as JsonValue;
+﻿use serde_json::Value as JsonValue;
 
 use crate::core::{DataType, Row, Schema, Value};
 use crate::error::{Error, Result};
