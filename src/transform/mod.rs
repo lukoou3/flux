@@ -1,5 +1,7 @@
-﻿//! Transform operators such as query, route, execute, lookup, and aggregate.
+﻿//! Transform operators such as query, router, execute, lookup, and aggregate.
 
 pub mod query;
+pub mod router;
 
 pub use query::*;
+pub use router::*;

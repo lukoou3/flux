@@ -24,6 +24,10 @@ pub trait TransformConfig: DynClone + Debug + Send + Sync {
         Ok(())
     }
 
+    fn output_names(&self) -> Option<Vec<String>> {
+        None
+    }
+
     fn build(&self, name: &str, outer: &TransformOuter) -> Result<Box<dyn TransformProvider>>;
 }
 

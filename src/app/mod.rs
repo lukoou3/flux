@@ -2,11 +2,12 @@ use std::path::PathBuf;
 
 use crate::config;
 use crate::error::Result;
+use crate::runtime::Graph;
 
 pub fn run() -> Result<()> {
-    let config_path =
-        config_path_from_args().unwrap_or_else(|| PathBuf::from("config/simple_example.yaml"));
+    let config_path = config_path_from_args().unwrap_or_else(|| PathBuf::from("config/simple_example.yaml"));
     let app_config = config::load_from_path(&config_path)?;
+    let graph = Graph::from_config(&app_config)?;
     println!(
         "loaded config: sources={}, lookups={}, transforms={}, sinks={}, active_sinks={}",
         app_config.sources.len(),
@@ -15,6 +16,9 @@ pub fn run() -> Result<()> {
         app_config.sinks.len(),
         app_config.active_sink_names().len()
     );
+    for line in graph.display_lines() {
+        println!("{line}");
+    }
     Ok(())
 }
 

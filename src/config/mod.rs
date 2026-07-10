@@ -54,9 +54,7 @@ impl AppConfig {
             }
             for input in &transform.inputs {
                 if !self.stream_exists(input) {
-                    return Err(Error::message(format!(
-                        "transform '{name}' references unknown input '{input}'"
-                    )));
+                    return Err(Error::message(format!("transform '{name}' references unknown input '{input}'")));
                 }
             }
             transform.inner.validate()?;
@@ -68,9 +66,7 @@ impl AppConfig {
             }
             for input in &sink.inputs {
                 if !self.stream_exists(input) {
-                    return Err(Error::message(format!(
-                        "sink '{name}' references unknown input '{input}'"
-                    )));
+                    return Err(Error::message(format!("sink '{name}' references unknown input '{input}'")));
                 }
             }
             sink.inner.validate()?;
@@ -78,9 +74,7 @@ impl AppConfig {
 
         for sink_name in self.active_sink_names() {
             if !self.sinks.contains_key(sink_name) {
-                return Err(Error::message(format!(
-                    "active sink '{sink_name}' is not defined"
-                )));
+                return Err(Error::message(format!("active sink '{sink_name}' is not defined")));
             }
         }
 
@@ -96,10 +90,7 @@ impl AppConfig {
     }
 
     fn stream_exists(&self, stream: &str) -> bool {
-        let base = stream
-            .split_once('.')
-            .map(|(base, _)| base)
-            .unwrap_or(stream);
+        let base = stream.split_once('.').map(|(base, _)| base).unwrap_or(stream);
         self.sources.contains_key(base) || self.transforms.contains_key(base)
     }
 }
