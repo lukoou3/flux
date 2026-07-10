@@ -52,6 +52,10 @@ impl SourceProvider for FileSourceProvider {
         &self.name
     }
 
+    fn schema(&self) -> &Schema {
+        &self.schema
+    }
+
     fn create_source(&self) -> Result<Box<dyn Source>> {
         Ok(Box::new(FileSource::new(
             self.path.clone(),

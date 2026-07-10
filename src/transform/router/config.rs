@@ -1,6 +1,9 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
-use crate::config::{TransformConfig, TransformOuter, TransformProvider};
+use crate::config::{InputSchema, TransformConfig, TransformOuter, TransformProvider};
+use crate::core::Schema;
 use crate::error::{Error, Result};
 use crate::transform::Transform;
 
@@ -50,7 +53,17 @@ impl TransformConfig for RouterTransformConfig {
         Some(self.routes.iter().map(|route| route.output.clone()).collect())
     }
 
-    fn build(&self, name: &str, outer: &TransformOuter) -> Result<Box<dyn TransformProvider>> {
+    fn build(&self, name: &str, outer: &TransformOuter, input_schemas: Vec<InputSchema>) -> Result<Box<dyn TransformProvider>> {
+        if input_schemas.len() != 1 {
+            return Err(Error::message(format!(
+                "router transform '{name}' currently expects exactly one input schema"
+            )));
+        }
+        let input_schema = input_schemas.into_iter().next().unwrap().schema;
+        let mut output_schemas = BTreeMap::new();
+        for route in &self.routes {
+            output_schemas.insert(route.output.clone(), input_schema.clone());
+        }
         Ok(Box::new(RouterTransformProvider {
             name: name.to_string(),
             inputs: outer.inputs.clone(),
@@ -58,6 +71,7 @@ impl TransformConfig for RouterTransformConfig {
             parallelism: outer.parallelism,
             exclusive: self.exclusive,
             routes: self.routes.clone(),
+            output_schemas,
         }))
     }
 }
@@ -70,11 +84,19 @@ pub struct RouterTransformProvider {
     pub parallelism: Option<usize>,
     pub exclusive: bool,
     pub routes: Vec<RouteConfig>,
+    pub output_schemas: BTreeMap<String, Schema>,
 }
 
 impl TransformProvider for RouterTransformProvider {
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn output_schema(&self, output: Option<&str>) -> Option<&Schema> {
+        match output {
+            Some(output) => self.output_schemas.get(output),
+            None => None,
+        }
     }
 
     fn create_transform(&self) -> Result<Box<dyn Transform>> {

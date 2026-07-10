@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use crate::config;
 use crate::core::parse_schema;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::runtime::{Graph, run_simple};
 
 pub fn run() -> Result<()> {
@@ -24,7 +24,27 @@ pub fn run() -> Result<()> {
     for line in graph.display_lines() {
         println!("{line}");
     }
-    run_simple(&app_config)
+
+    maybe_run_simple(&graph)
+}
+
+fn maybe_run_simple(graph: &Graph) -> Result<()> {
+    if graph.active_sinks.len() != 1 {
+        println!(
+            "execution skipped: simple runner supports exactly one active sink, got {}",
+            graph.active_sinks.len()
+        );
+        return Ok(());
+    }
+
+    match run_simple(graph) {
+        Ok(()) => Ok(()),
+        Err(Error::Message(message)) if message.contains("runtime is not implemented yet") => {
+            println!("execution skipped: {message}");
+            Ok(())
+        }
+        Err(err) => Err(err),
+    }
 }
 
 fn config_path_from_args() -> Option<PathBuf> {

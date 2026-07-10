@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use crate::config::{TransformConfig, TransformOuter, TransformProvider};
-use crate::core::RowRef;
-use crate::error::Result;
+use crate::config::{InputSchema, TransformConfig, TransformOuter, TransformProvider};
+use crate::core::{RowRef, Schema};
+use crate::error::{Error, Result};
 use crate::transform::Transform;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -10,10 +10,14 @@ pub struct PassthroughTransformConfig {}
 
 #[typetag::serde(name = "passthrough")]
 impl TransformConfig for PassthroughTransformConfig {
-    fn build(&self, name: &str, outer: &TransformOuter) -> Result<Box<dyn TransformProvider>> {
+    fn build(&self, name: &str, outer: &TransformOuter, input_schemas: Vec<InputSchema>) -> Result<Box<dyn TransformProvider>> {
+        if input_schemas.len() != 1 {
+            return Err(Error::message(format!("passthrough transform '{name}' expects exactly one input schema")));
+        }
         Ok(Box::new(PassthroughTransformProvider {
             name: name.to_string(),
             inputs: outer.inputs.clone(),
+            output_schema: input_schemas.into_iter().next().unwrap().schema,
         }))
     }
 }
@@ -22,11 +26,16 @@ impl TransformConfig for PassthroughTransformConfig {
 pub struct PassthroughTransformProvider {
     pub name: String,
     pub inputs: Vec<String>,
+    pub output_schema: Schema,
 }
 
 impl TransformProvider for PassthroughTransformProvider {
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn output_schema(&self, output: Option<&str>) -> Option<&Schema> {
+        if output.is_none() { Some(&self.output_schema) } else { None }
     }
 
     fn create_transform(&self) -> Result<Box<dyn Transform>> {

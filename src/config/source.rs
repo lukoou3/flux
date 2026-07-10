@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::FormatConfig;
 use crate::connector::Source;
+use crate::core::Schema;
 use crate::error::Result;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -31,6 +32,7 @@ dyn_clone::clone_trait_object!(SourceConfig);
 
 pub trait SourceProvider: DynClone + Debug + Send + Sync {
     fn name(&self) -> &str;
+    fn schema(&self) -> &Schema;
     fn create_source(&self) -> Result<Box<dyn Source>>;
 }
 

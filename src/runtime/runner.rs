@@ -1,92 +1,92 @@
-use crate::config::AppConfig;
-use crate::connector::Source;
-use crate::core::{Schema, parse_schema};
 use crate::error::{Error, Result};
+use crate::runtime::{Graph, NodeKind};
 
-pub fn run_simple(config: &AppConfig) -> Result<()> {
-    let active_sinks = config.active_sink_names();
-    if active_sinks.len() != 1 {
+pub fn run_simple(graph: &Graph) -> Result<()> {
+    if graph.active_sinks.len() != 1 {
         return Err(Error::message(format!(
             "simple runner supports exactly one active sink, got {}",
-            active_sinks.len()
+            graph.active_sinks.len()
         )));
     }
 
-    let sink_name = active_sinks[0];
-    let sink_config = config
-        .sinks
-        .get(sink_name)
-        .ok_or_else(|| Error::message(format!("sink '{sink_name}' is not defined")))?;
-    if sink_config.inputs.len() != 1 {
-        return Err(Error::message(format!("simple runner supports exactly one sink input for '{sink_name}'")));
-    }
+    let sink_id = &graph.active_sinks[0];
+    let sink_node = graph
+        .nodes
+        .get(sink_id)
+        .ok_or_else(|| Error::message(format!("sink '{sink_id}' is not in graph")))?;
+    let sink_provider = sink_node
+        .provider
+        .as_sink()
+        .ok_or_else(|| Error::message(format!("node '{sink_id}' is not a sink")))?;
+    let mut sink = sink_provider.create_sink()?;
 
-    let sink_input = sink_config.inputs[0].as_str();
-    if config.sources.contains_key(sink_input) {
-        let source_schema = source_schema(config, sink_input)?;
-        let mut source = build_source(config, sink_input)?;
-        let mut sink = sink_config
-            .inner
-            .build(sink_name, sink_config, source_schema)?
-            .create_sink()?;
-        source.open()?;
-        sink.open()?;
-        while let Some(row) = source.poll_next()? {
-            sink.invoke(row.as_ref())?;
-        }
-        sink.close()?;
-        source.close()?;
-        return Ok(());
-    }
-
-    let transform_name = sink_input.split_once('.').map(|(name, _)| name).unwrap_or(sink_input);
-    let transform_config = config
-        .transforms
-        .get(transform_name)
-        .ok_or_else(|| Error::message(format!("simple runner cannot resolve sink input '{sink_input}'")))?;
-    if transform_config.inputs.len() != 1 {
+    let sink_edges: Vec<_> = graph.edges.iter().filter(|edge| &edge.to == sink_id).collect();
+    if sink_edges.len() != 1 {
         return Err(Error::message(format!(
-            "simple runner supports exactly one input for transform '{transform_name}'"
+            "simple runner supports exactly one input edge for sink '{sink_id}'"
         )));
     }
 
-    let source_name = transform_config.inputs[0].as_str();
-    let source_schema = source_schema(config, source_name)?;
-    let mut source = build_source(config, source_name)?;
-    let mut transform = transform_config
-        .inner
-        .build(transform_name, transform_config)?
-        .create_transform()?;
-    let mut sink = sink_config
-        .inner
-        .build(sink_name, sink_config, source_schema)?
-        .create_sink()?;
+    let input_stream = &sink_edges[0].from;
+    let upstream = graph
+        .nodes
+        .get(input_stream.node())
+        .ok_or_else(|| Error::message(format!("upstream node '{}' is not in graph", input_stream.node())))?;
 
-    source.open()?;
-    transform.open()?;
-    sink.open()?;
-    while let Some(row) = source.poll_next()? {
-        let row = transform.process(row)?;
-        sink.invoke(row.as_ref())?;
+    match upstream.kind() {
+        NodeKind::Source => {
+            let mut source = upstream
+                .provider
+                .as_source()
+                .ok_or_else(|| Error::message("upstream node is not a source"))?
+                .create_source()?;
+            source.open()?;
+            sink.open()?;
+            while let Some(row) = source.poll_next()? {
+                sink.invoke(row.as_ref())?;
+            }
+            sink.close()?;
+            source.close()?;
+        }
+        NodeKind::Transform => {
+            let transform_edges: Vec<_> = graph.edges.iter().filter(|edge| edge.to == upstream.id).collect();
+            if transform_edges.len() != 1 {
+                return Err(Error::message(format!(
+                    "simple runner supports exactly one input edge for transform '{}'",
+                    upstream.id
+                )));
+            }
+            let source_stream = &transform_edges[0].from;
+            let source_node = graph
+                .nodes
+                .get(source_stream.node())
+                .ok_or_else(|| Error::message(format!("source node '{}' is not in graph", source_stream.node())))?;
+            let mut source = source_node
+                .provider
+                .as_source()
+                .ok_or_else(|| Error::message(format!("node '{}' is not a source", source_node.id)))?
+                .create_source()?;
+            let mut transform = upstream
+                .provider
+                .as_transform()
+                .ok_or_else(|| Error::message(format!("node '{}' is not a transform", upstream.id)))?
+                .create_transform()?;
+
+            source.open()?;
+            transform.open()?;
+            sink.open()?;
+            while let Some(row) = source.poll_next()? {
+                let row = transform.process(row)?;
+                sink.invoke(row.as_ref())?;
+            }
+            sink.close()?;
+            transform.close()?;
+            source.close()?;
+        }
+        NodeKind::Sink => {
+            return Err(Error::message("sink cannot be upstream of sink in simple runner"));
+        }
     }
-    sink.close()?;
-    transform.close()?;
-    source.close()?;
+
     Ok(())
-}
-
-fn source_schema(config: &AppConfig, source_name: &str) -> Result<Schema> {
-    let source_config = config
-        .sources
-        .get(source_name)
-        .ok_or_else(|| Error::message(format!("source '{source_name}' is not defined")))?;
-    parse_schema(&source_config.schema)
-}
-
-fn build_source(config: &AppConfig, source_name: &str) -> Result<Box<dyn Source>> {
-    let source_config = config
-        .sources
-        .get(source_name)
-        .ok_or_else(|| Error::message(format!("source '{source_name}' is not defined")))?;
-    source_config.inner.build(source_name, source_config)?.create_source()
 }

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, InputSchema};
+use crate::core::Schema;
 use crate::error::{Error, Result};
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -67,10 +68,69 @@ pub enum NodeKind {
     Sink,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
+pub enum ProviderNode {
+    Source(Box<dyn crate::config::SourceProvider>),
+    Transform(Box<dyn crate::config::TransformProvider>),
+    Sink(Box<dyn crate::config::SinkProvider>),
+}
+
+impl ProviderNode {
+    pub fn kind(&self) -> NodeKind {
+        match self {
+            ProviderNode::Source(_) => NodeKind::Source,
+            ProviderNode::Transform(_) => NodeKind::Transform,
+            ProviderNode::Sink(_) => NodeKind::Sink,
+        }
+    }
+
+    pub fn output_schema(&self, output: Option<&str>) -> Option<&Schema> {
+        match self {
+            ProviderNode::Source(provider) => {
+                if output.is_none() {
+                    Some(provider.schema())
+                } else {
+                    None
+                }
+            }
+            ProviderNode::Transform(provider) => provider.output_schema(output),
+            ProviderNode::Sink(_) => None,
+        }
+    }
+
+    pub fn as_source(&self) -> Option<&dyn crate::config::SourceProvider> {
+        match self {
+            ProviderNode::Source(provider) => Some(provider.as_ref()),
+            _ => None,
+        }
+    }
+
+    pub fn as_transform(&self) -> Option<&dyn crate::config::TransformProvider> {
+        match self {
+            ProviderNode::Transform(provider) => Some(provider.as_ref()),
+            _ => None,
+        }
+    }
+
+    pub fn as_sink(&self) -> Option<&dyn crate::config::SinkProvider> {
+        match self {
+            ProviderNode::Sink(provider) => Some(provider.as_ref()),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug)]
 pub struct GraphNode {
     pub id: NodeId,
-    pub kind: NodeKind,
+    pub parallelism: usize,
+    pub provider: ProviderNode,
+}
+
+impl GraphNode {
+    pub fn kind(&self) -> NodeKind {
+        self.provider.kind()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -79,7 +139,7 @@ pub struct GraphEdge {
     pub to: NodeId,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct Graph {
     pub nodes: BTreeMap<NodeId, GraphNode>,
     pub edges: Vec<GraphEdge>,
@@ -92,11 +152,15 @@ impl Graph {
         builder.build()
     }
 
+    pub fn node(&self, id: &str) -> Option<&GraphNode> {
+        self.nodes.get(&NodeId::new(id))
+    }
+
     pub fn display_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
         lines.push("runtime graph:".to_string());
         for node in self.nodes.values() {
-            lines.push(format!("  {:?}: {}", node.kind, node.id));
+            lines.push(format!("  {:?}: {} (parallelism={})", node.kind(), node.id, node.parallelism));
             for edge in self.edges.iter().filter(|edge| edge.to == node.id) {
                 lines.push(format!("    input <- {}", edge.from));
             }
@@ -112,7 +176,6 @@ struct GraphBuilder<'a> {
     config: &'a AppConfig,
     graph: Graph,
     visiting: BTreeSet<NodeId>,
-    visited: BTreeSet<NodeId>,
 }
 
 impl<'a> GraphBuilder<'a> {
@@ -121,7 +184,6 @@ impl<'a> GraphBuilder<'a> {
             config,
             graph: Graph::default(),
             visiting: BTreeSet::new(),
-            visited: BTreeSet::new(),
         }
     }
 
@@ -129,79 +191,121 @@ impl<'a> GraphBuilder<'a> {
         for sink_name in self.config.active_sink_names() {
             let sink_id = NodeId::new(sink_name.clone());
             self.graph.active_sinks.push(sink_id.clone());
-            self.visit_sink(&sink_id)?;
+            self.build_sink(&sink_id)?;
         }
         Ok(std::mem::take(&mut self.graph))
     }
 
-    fn visit_sink(&mut self, sink_id: &NodeId) -> Result<()> {
+    fn build_sink(&mut self, sink_id: &NodeId) -> Result<()> {
+        if self.graph.nodes.contains_key(sink_id) {
+            return Ok(());
+        }
+        self.enter(sink_id)?;
         let sink = self
             .config
             .sinks
             .get(sink_id.as_str())
             .ok_or_else(|| Error::message(format!("sink '{sink_id}' is not defined")))?;
-
-        self.enter(sink_id)?;
-        self.add_node(sink_id.clone(), NodeKind::Sink);
-        for input in &sink.inputs {
-            let stream = StreamRef::parse(input);
-            self.visit_stream(&stream)?;
-            self.add_edge(stream, sink_id.clone());
+        if sink.inputs.len() != 1 {
+            return Err(Error::message(format!("sink '{sink_id}' currently expects exactly one input")));
         }
+
+        let input = StreamRef::parse(&sink.inputs[0]);
+        let input_schema = self.build_stream(&input)?;
+        let provider = sink.inner.build(sink_id.as_str(), sink, input_schema)?;
+        self.add_node(GraphNode {
+            id: sink_id.clone(),
+            parallelism: 1,
+            provider: ProviderNode::Sink(provider),
+        });
+        self.add_edge(input, sink_id.clone());
         self.leave(sink_id);
         Ok(())
     }
 
-    fn visit_transform(&mut self, transform_id: &NodeId) -> Result<()> {
-        if self.visited.contains(transform_id) {
+    fn build_source(&mut self, source_id: &NodeId) -> Result<()> {
+        if self.graph.nodes.contains_key(source_id) {
             return Ok(());
         }
+        let source = self
+            .config
+            .sources
+            .get(source_id.as_str())
+            .ok_or_else(|| Error::message(format!("source '{source_id}' is not defined")))?;
+        let provider = source.inner.build(source_id.as_str(), source)?;
+        self.add_node(GraphNode {
+            id: source_id.clone(),
+            parallelism: 1,
+            provider: ProviderNode::Source(provider),
+        });
+        Ok(())
+    }
 
+    fn build_transform(&mut self, transform_id: &NodeId) -> Result<()> {
+        if self.graph.nodes.contains_key(transform_id) {
+            return Ok(());
+        }
+        self.enter(transform_id)?;
         let transform = self
             .config
             .transforms
             .get(transform_id.as_str())
             .ok_or_else(|| Error::message(format!("transform '{transform_id}' is not defined")))?;
 
-        self.enter(transform_id)?;
-        self.add_node(transform_id.clone(), NodeKind::Transform);
+        let mut input_schemas = Vec::with_capacity(transform.inputs.len());
+        let mut input_edges = Vec::with_capacity(transform.inputs.len());
         for input in &transform.inputs {
             let stream = StreamRef::parse(input);
-            self.visit_stream(&stream)?;
-            self.add_edge(stream, transform_id.clone());
+            let schema = self.build_stream(&stream)?;
+            input_schemas.push(InputSchema {
+                input: input.clone(),
+                schema,
+            });
+            input_edges.push(stream);
+        }
+
+        let provider = transform.inner.build(transform_id.as_str(), transform, input_schemas)?;
+        self.add_node(GraphNode {
+            id: transform_id.clone(),
+            parallelism: transform.parallelism.unwrap_or(1),
+            provider: ProviderNode::Transform(provider),
+        });
+        for input in input_edges {
+            self.add_edge(input, transform_id.clone());
         }
         self.leave(transform_id);
         Ok(())
     }
 
-    fn visit_stream(&mut self, stream: &StreamRef) -> Result<()> {
+    fn build_stream(&mut self, stream: &StreamRef) -> Result<Schema> {
         let node_id = stream.node();
         if self.config.sources.contains_key(node_id.as_str()) {
             if stream.output().is_some() {
                 return Err(Error::message(format!("source stream '{stream}' must not specify an output")));
             }
-            self.add_node(node_id.clone(), NodeKind::Source);
-            return Ok(());
+            self.build_source(node_id)?;
+        } else if self.config.transforms.contains_key(node_id.as_str()) {
+            self.build_transform(node_id)?;
+        } else {
+            return Err(Error::message(format!(
+                "stream '{stream}' references unknown source or transform '{}'",
+                node_id
+            )));
         }
-        if let Some(transform) = self.config.transforms.get(node_id.as_str()) {
-            if let (Some(output), Some(outputs)) = (stream.output(), transform.inner.output_names()) {
-                if !outputs.iter().any(|candidate| candidate == output) {
-                    return Err(Error::message(format!(
-                        "stream '{stream}' references unknown output '{output}' on transform '{}'",
-                        node_id
-                    )));
-                }
-            }
-            return self.visit_transform(node_id);
-        }
-        Err(Error::message(format!(
-            "stream '{stream}' references unknown source or transform '{}'",
-            node_id
-        )))
+
+        let node = self
+            .graph
+            .nodes
+            .get(node_id)
+            .ok_or_else(|| Error::message(format!("node '{node_id}' was not built")))?;
+        node.provider
+            .output_schema(stream.output())
+            .cloned()
+            .ok_or_else(|| Error::message(format!("stream '{stream}' has no output schema on node '{}'", node_id)))
     }
 
-    fn add_node(&mut self, id: NodeId, kind: NodeKind) {
-        self.graph.nodes.entry(id.clone()).or_insert(GraphNode { id, kind });
+    fn add_node(&mut self, node: GraphNode) {
+        self.graph.nodes.entry(node.id.clone()).or_insert(node);
     }
 
     fn add_edge(&mut self, from: StreamRef, to: NodeId) {
@@ -217,9 +321,6 @@ impl<'a> GraphBuilder<'a> {
     }
 
     fn enter(&mut self, id: &NodeId) -> Result<()> {
-        if self.visited.contains(id) {
-            return Ok(());
-        }
         if !self.visiting.insert(id.clone()) {
             return Err(Error::message(format!("cycle detected at node '{id}'")));
         }
@@ -228,6 +329,5 @@ impl<'a> GraphBuilder<'a> {
 
     fn leave(&mut self, id: &NodeId) {
         self.visiting.remove(id);
-        self.visited.insert(id.clone());
     }
 }
