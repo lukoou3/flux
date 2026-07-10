@@ -4,6 +4,7 @@
 pub enum Error {
     Message(String),
     Io(std::io::Error),
+    Json(serde_json::Error),
     Yaml(serde_yaml::Error),
 }
 
@@ -18,6 +19,7 @@ impl std::fmt::Display for Error {
         match self {
             Error::Message(message) => write!(f, "{message}"),
             Error::Io(err) => write!(f, "{err}"),
+            Error::Json(err) => write!(f, "{err}"),
             Error::Yaml(err) => write!(f, "{err}"),
         }
     }
@@ -28,6 +30,12 @@ impl std::error::Error for Error {}
 impl From<std::io::Error> for Error {
     fn from(err: std::io::Error) -> Self {
         Error::Io(err)
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(err: serde_json::Error) -> Self {
+        Error::Json(err)
     }
 }
 

@@ -3,6 +3,7 @@ pub mod config;
 pub mod connector;
 pub mod core;
 pub mod error;
+pub mod format;
 pub mod memory;
 pub mod metrics;
 pub mod runtime;

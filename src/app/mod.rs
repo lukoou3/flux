@@ -3,10 +3,10 @@
 use crate::config;
 use crate::core::parse_schema;
 use crate::error::Result;
-use crate::runtime::Graph;
+use crate::runtime::{Graph, run_simple};
 
 pub fn run() -> Result<()> {
-    let config_path = config_path_from_args().unwrap_or_else(|| PathBuf::from("config/simple_example.yaml"));
+    let config_path = config_path_from_args().unwrap_or_else(|| PathBuf::from("config/simple_passthrough.yaml"));
     let app_config = config::load_from_path(&config_path)?;
     let graph = Graph::from_config(&app_config)?;
     println!(
@@ -21,14 +21,10 @@ pub fn run() -> Result<()> {
         let schema = parse_schema(&source.schema)?;
         println!("source schema {name}: {schema}");
     }
-    for (name, lookup) in &app_config.lookups {
-        let schema = parse_schema(&lookup.schema)?;
-        println!("lookup schema {name}: {schema}");
-    }
     for line in graph.display_lines() {
         println!("{line}");
     }
-    Ok(())
+    run_simple(&app_config)
 }
 
 fn config_path_from_args() -> Option<PathBuf> {

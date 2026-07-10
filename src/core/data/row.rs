@@ -1,8 +1,11 @@
 ﻿use std::fmt::{Debug, Display, Formatter};
+use std::sync::Arc;
 
 use crate::core::data::Value;
 
-pub trait Row: Debug + Display {
+pub type RowRef = Arc<dyn Row>;
+
+pub trait Row: Debug + Display + Send + Sync {
     fn len(&self) -> usize;
 
     fn is_empty(&self) -> bool {
@@ -14,12 +17,6 @@ pub trait Row: Debug + Display {
     }
 
     fn get(&self, index: usize) -> &Value;
-
-    fn update(&mut self, index: usize, value: Value);
-
-    fn set_null_at(&mut self, index: usize) {
-        self.update(index, Value::Null);
-    }
 
     fn get_int(&self, index: usize) -> i32 {
         self.get(index).get_int()
@@ -73,6 +70,18 @@ impl GenericRow {
     pub fn fill_null(&mut self) {
         self.values.fill(Value::Null);
     }
+
+    pub fn update(&mut self, index: usize, value: Value) {
+        self.values[index] = value;
+    }
+
+    pub fn set_null_at(&mut self, index: usize) {
+        self.update(index, Value::Null);
+    }
+
+    pub fn into_row_ref(self) -> RowRef {
+        Arc::new(self)
+    }
 }
 
 impl Row for GenericRow {
@@ -82,10 +91,6 @@ impl Row for GenericRow {
 
     fn get(&self, index: usize) -> &Value {
         &self.values[index]
-    }
-
-    fn update(&mut self, index: usize, value: Value) {
-        self.values[index] = value;
     }
 }
 

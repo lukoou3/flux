@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{TransformConfig, TransformOuter, TransformProvider};
 use crate::error::{Error, Result};
+use crate::transform::Transform;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RouterTransformConfig {
@@ -74,5 +75,9 @@ pub struct RouterTransformProvider {
 impl TransformProvider for RouterTransformProvider {
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn create_transform(&self) -> Result<Box<dyn Transform>> {
+        Err(Error::message("router transform runtime is not implemented yet"))
     }
 }

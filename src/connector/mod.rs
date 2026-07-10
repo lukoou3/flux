@@ -5,3 +5,6 @@ pub mod lookup;
 pub mod print;
 pub mod sink;
 pub mod source;
+
+pub use sink::Sink;
+pub use source::Source;

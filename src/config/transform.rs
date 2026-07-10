@@ -4,6 +4,7 @@ use dyn_clone::DynClone;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
+use crate::transform::Transform;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TransformOuter {
@@ -35,6 +36,7 @@ dyn_clone::clone_trait_object!(TransformConfig);
 
 pub trait TransformProvider: DynClone + Debug + Send + Sync {
     fn name(&self) -> &str;
+    fn create_transform(&self) -> Result<Box<dyn Transform>>;
 }
 
 dyn_clone::clone_trait_object!(TransformProvider);

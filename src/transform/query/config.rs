@@ -2,6 +2,7 @@
 
 use crate::config::{TransformConfig, TransformOuter, TransformProvider};
 use crate::error::{Error, Result};
+use crate::transform::Transform;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct QueryTransformConfig {
@@ -40,5 +41,9 @@ pub struct QueryTransformProvider {
 impl TransformProvider for QueryTransformProvider {
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn create_transform(&self) -> Result<Box<dyn Transform>> {
+        Err(Error::message("query transform runtime is not implemented yet"))
     }
 }
