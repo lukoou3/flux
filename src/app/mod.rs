@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use crate::config;
 use crate::core::parse_schema;
 use crate::error::{Error, Result};
-use crate::runtime::{ChainGraph, Graph, run_simple};
+use crate::runtime::{ChainGraph, Graph, run_chained};
 
 pub fn run() -> Result<()> {
     let config_path = config_path_from_args().unwrap_or_else(|| PathBuf::from("config/simple_passthrough.yaml"));
@@ -29,21 +29,17 @@ pub fn run() -> Result<()> {
         println!("{line}");
     }
 
-    maybe_run_simple(&graph)
+    maybe_run_chained(&graph)
 }
 
-fn maybe_run_simple(graph: &Graph) -> Result<()> {
-    if graph.active_sinks.len() != 1 {
-        println!(
-            "execution skipped: simple runner supports exactly one active sink, got {}",
-            graph.active_sinks.len()
-        );
-        return Ok(());
-    }
-
-    match run_simple(graph) {
+fn maybe_run_chained(graph: &Graph) -> Result<()> {
+    match run_chained(graph) {
         Ok(()) => Ok(()),
         Err(Error::Message(message)) if message.contains("runtime is not implemented yet") => {
+            println!("execution skipped: {message}");
+            Ok(())
+        }
+        Err(Error::Message(message)) if message.contains("chain runner currently") => {
             println!("execution skipped: {message}");
             Ok(())
         }
