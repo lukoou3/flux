@@ -2,10 +2,16 @@
 
 pub mod chain;
 pub mod chain_runner;
+pub mod exchange;
+pub mod execution;
 pub mod graph;
 pub mod runner;
+pub mod task;
 
 pub use chain::*;
 pub use chain_runner::*;
+pub(crate) use exchange::*;
+pub use execution::*;
 pub use graph::*;
 pub use runner::*;
+pub(crate) use task::*;
