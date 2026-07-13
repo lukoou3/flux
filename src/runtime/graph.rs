@@ -124,6 +124,7 @@ impl ProviderNode {
 pub struct GraphNode {
     pub id: NodeId,
     pub parallelism: usize,
+    pub key_by: Vec<String>,
     pub provider: ProviderNode,
 }
 
@@ -160,7 +161,12 @@ impl Graph {
         let mut lines = Vec::new();
         lines.push("runtime graph:".to_string());
         for node in self.nodes.values() {
-            lines.push(format!("  {:?}: {} (parallelism={})", node.kind(), node.id, node.parallelism));
+            let key_by = if node.key_by.is_empty() {
+                String::new()
+            } else {
+                format!(", key_by=[{}]", node.key_by.join(", "))
+            };
+            lines.push(format!("  {:?}: {} (parallelism={}{})", node.kind(), node.id, node.parallelism, key_by));
             for edge in self.edges.iter().filter(|edge| edge.to == node.id) {
                 lines.push(format!("    input <- {}", edge.from));
             }
@@ -216,6 +222,7 @@ impl<'a> GraphBuilder<'a> {
         self.add_node(GraphNode {
             id: sink_id.clone(),
             parallelism: 1,
+            key_by: Vec::new(),
             provider: ProviderNode::Sink(provider),
         });
         self.add_edge(input, sink_id.clone());
@@ -236,6 +243,7 @@ impl<'a> GraphBuilder<'a> {
         self.add_node(GraphNode {
             id: source_id.clone(),
             parallelism: 1,
+            key_by: Vec::new(),
             provider: ProviderNode::Source(provider),
         });
         Ok(())
@@ -268,6 +276,7 @@ impl<'a> GraphBuilder<'a> {
         self.add_node(GraphNode {
             id: transform_id.clone(),
             parallelism: transform.parallelism.unwrap_or(1),
+            key_by: transform.key_by.clone(),
             provider: ProviderNode::Transform(provider),
         });
         for input in input_edges {

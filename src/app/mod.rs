@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use crate::config;
 use crate::core::parse_schema;
 use crate::error::{Error, Result};
-use crate::runtime::{Graph, run_simple};
+use crate::runtime::{ChainGraph, Graph, run_simple};
 
 pub fn run() -> Result<()> {
     let config_path = config_path_from_args().unwrap_or_else(|| PathBuf::from("config/simple_passthrough.yaml"));
@@ -22,6 +22,10 @@ pub fn run() -> Result<()> {
         println!("source schema {name}: {schema}");
     }
     for line in graph.display_lines() {
+        println!("{line}");
+    }
+    let chain_graph = ChainGraph::from_graph(&graph)?;
+    for line in chain_graph.display_lines() {
         println!("{line}");
     }
 
