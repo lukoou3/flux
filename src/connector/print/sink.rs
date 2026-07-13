@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::config::{FormatConfig, SinkConfig, SinkOuter, SinkProvider};
+use crate::config::{FormatConfig, InputSchema, SinkConfig, SinkOuter, SinkProvider};
 use crate::connector::Sink;
 use crate::core::{Row, Schema};
 use crate::error::{Error, Result};
@@ -11,11 +11,12 @@ pub struct PrintSinkConfig {}
 
 #[typetag::serde(name = "print")]
 impl SinkConfig for PrintSinkConfig {
-    fn build(&self, name: &str, outer: &SinkOuter, input_schema: Schema) -> Result<Box<dyn SinkProvider>> {
+    fn build(&self, name: &str, outer: &SinkOuter, input_schemas: Vec<InputSchema>) -> Result<Box<dyn SinkProvider>> {
         let format = outer
             .format
             .clone()
             .ok_or_else(|| Error::message(format!("print sink '{name}' is missing format")))?;
+        let input_schema = common_input_schema(name, input_schemas)?;
         Ok(Box::new(PrintSinkProvider {
             name: name.to_string(),
             inputs: outer.inputs.clone(),
@@ -23,6 +24,23 @@ impl SinkConfig for PrintSinkConfig {
             input_schema,
         }))
     }
+}
+
+fn common_input_schema(name: &str, input_schemas: Vec<InputSchema>) -> Result<Schema> {
+    let mut input_schemas = input_schemas.into_iter();
+    let first = input_schemas
+        .next()
+        .ok_or_else(|| Error::message(format!("print sink '{name}' expects at least one input schema")))?
+        .schema;
+    for input in input_schemas {
+        if input.schema != first {
+            return Err(Error::message(format!(
+                "print sink '{name}' expects all input schemas to be equal, but input '{}' has schema '{}', expected '{}'",
+                input.input, input.schema, first
+            )));
+        }
+    }
+    Ok(first)
 }
 
 #[derive(Clone, Debug)]

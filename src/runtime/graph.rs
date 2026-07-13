@@ -212,20 +212,28 @@ impl<'a> GraphBuilder<'a> {
             .sinks
             .get(sink_id.as_str())
             .ok_or_else(|| Error::message(format!("sink '{sink_id}' is not defined")))?;
-        if sink.inputs.len() != 1 {
-            return Err(Error::message(format!("sink '{sink_id}' currently expects exactly one input")));
+        let mut input_schemas = Vec::with_capacity(sink.inputs.len());
+        let mut input_edges = Vec::with_capacity(sink.inputs.len());
+        for input in &sink.inputs {
+            let stream = StreamRef::parse(input);
+            let schema = self.build_stream(&stream)?;
+            input_schemas.push(InputSchema {
+                input: input.clone(),
+                schema,
+            });
+            input_edges.push(stream);
         }
 
-        let input = StreamRef::parse(&sink.inputs[0]);
-        let input_schema = self.build_stream(&input)?;
-        let provider = sink.inner.build(sink_id.as_str(), sink, input_schema)?;
+        let provider = sink.inner.build(sink_id.as_str(), sink, input_schemas)?;
         self.add_node(GraphNode {
             id: sink_id.clone(),
             parallelism: 1,
             key_by: Vec::new(),
             provider: ProviderNode::Sink(provider),
         });
-        self.add_edge(input, sink_id.clone());
+        for input in input_edges {
+            self.add_edge(input, sink_id.clone());
+        }
         self.leave(sink_id);
         Ok(())
     }

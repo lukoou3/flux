@@ -4,7 +4,7 @@ mod sink;
 mod source;
 mod transform;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -35,6 +35,8 @@ pub struct AppConfig {
 
 impl AppConfig {
     pub fn validate(&self) -> Result<()> {
+        self.validate_unique_names()?;
+
         for (name, source) in &self.sources {
             parse_schema_with_context("source", name, &source.schema)?;
             source.inner.validate()?;
@@ -48,6 +50,9 @@ impl AppConfig {
         for (name, transform) in &self.transforms {
             if transform.inputs.is_empty() {
                 return Err(Error::message(format!("transform '{name}' has no inputs")));
+            }
+            if transform.parallelism == Some(0) {
+                return Err(Error::message(format!("transform '{name}' parallelism must be greater than 0")));
             }
             for input in &transform.inputs {
                 if !self.stream_exists(input) {
@@ -90,6 +95,25 @@ impl AppConfig {
         let base = stream.split_once('.').map(|(base, _)| base).unwrap_or(stream);
         self.sources.contains_key(base) || self.transforms.contains_key(base)
     }
+
+    fn validate_unique_names(&self) -> Result<()> {
+        let mut names = BTreeSet::new();
+        for (kind, keys) in [
+            ("source", self.sources.keys().collect::<Vec<_>>()),
+            ("lookup", self.lookups.keys().collect::<Vec<_>>()),
+            ("transform", self.transforms.keys().collect::<Vec<_>>()),
+            ("sink", self.sinks.keys().collect::<Vec<_>>()),
+        ] {
+            for name in keys {
+                if !names.insert(name.clone()) {
+                    return Err(Error::message(format!(
+                        "duplicate object name '{name}' found in {kind}; source, lookup, transform, and sink names must be globally unique"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 pub fn load_from_path(path: impl AsRef<Path>) -> Result<AppConfig> {
@@ -103,4 +127,96 @@ fn parse_schema_with_context(kind: &str, name: &str, schema: &str) -> Result<()>
     parse_schema(schema)
         .map(|_| ())
         .map_err(|err| Error::message(format!("invalid {kind} '{name}' schema '{schema}': {err}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_config(yaml: &str) -> AppConfig {
+        serde_yaml::from_str(yaml).unwrap()
+    }
+
+    #[test]
+    fn reject_duplicate_names_across_sections() {
+        let config = parse_config(
+            r#"
+sources:
+  duplicated:
+    type: file
+    schema: "id int"
+    path: data/example.csv
+    format:
+      type: csv
+sinks:
+  duplicated:
+    type: print
+    inputs: [duplicated]
+    format:
+      type: json
+active_sinks: [duplicated]
+"#,
+        );
+
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn reject_zero_transform_parallelism() {
+        let config = parse_config(
+            r#"
+sources:
+  csv_file_source:
+    type: file
+    schema: "id int"
+    path: data/example.csv
+    format:
+      type: csv
+transforms:
+  pass:
+    type: passthrough
+    inputs: [csv_file_source]
+    parallelism: 0
+sinks:
+  print_sink:
+    type: print
+    inputs: [pass]
+    format:
+      type: json
+active_sinks: [print_sink]
+"#,
+        );
+
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn allow_sink_multiple_inputs() {
+        let config = parse_config(
+            r#"
+sources:
+  left_source:
+    type: file
+    schema: "id int"
+    path: data/left.csv
+    format:
+      type: csv
+  right_source:
+    type: file
+    schema: "id int"
+    path: data/right.csv
+    format:
+      type: csv
+sinks:
+  print_sink:
+    type: print
+    inputs: [left_source, right_source]
+    format:
+      type: json
+active_sinks: [print_sink]
+"#,
+        );
+
+        config.validate().unwrap();
+    }
 }
