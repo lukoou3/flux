@@ -1,0 +1,140 @@
+single_query = { SOI ~ query_primary ~ EOI }
+single_expression = { SOI ~ expression ~ EOI }
+
+query_primary = {
+    select_clause
+    ~ from_clause?
+    ~ where_clause?
+}
+
+select_clause = { ^"select" ~ named_expression_seq }
+from_clause = { ^"from" ~ relation }
+where_clause = { ^"where" ~ boolean_expression }
+
+relation = { table_name_relation }
+table_name_relation = { identifier ~ (^"as"? ~ !main_keyword ~ identifier)? }
+
+named_expression_seq = { named_expression ~ ("," ~ named_expression)* }
+named_expression = {
+    expression ~ (^"as")? ~ !main_keyword ~ identifier
+    | expression
+}
+
+expression = { boolean_expression }
+boolean_expression = { logical_or_expression }
+logical_or_expression = { logical_and_expression ~ (^"or" ~ logical_and_expression)* }
+logical_and_expression = { logical_not_expression ~ (^"and" ~ logical_not_expression)* }
+logical_not_expression = { NOT? ~ predicate_expression }
+predicate_expression = { value_expression ~ predicate? }
+
+predicate = {
+    predicate_in
+    | predicate_null
+}
+
+predicate_in = { NOT? ~ ^"in" ~ "(" ~ expression ~ ("," ~ expression)* ~ ")" }
+predicate_null = { ^"is" ~ NOT? ~ ^"null" }
+
+value_expression = { comparison_expression }
+comparison_expression = { bit_or_expression ~ (comparison_operator ~ bit_or_expression)? }
+bit_or_expression = { bit_xor_expression ~ (PIPE ~ bit_xor_expression)* }
+bit_xor_expression = { bit_and_expression ~ (HAT ~ bit_and_expression)* }
+bit_and_expression = { bit_shift_expression ~ (AMPERSAND ~ bit_shift_expression)* }
+bit_shift_expression = { add_sub_expression ~ ((SHIFT_LEFT | SHIFT_RIGHT_UNSIGNED | SHIFT_RIGHT) ~ add_sub_expression)* }
+add_sub_expression = { mul_div_expression ~ ((PLUS | MINUS) ~ mul_div_expression)* }
+mul_div_expression = { unary_expression ~ ((ASTERISK | SLASH | PERCENT) ~ unary_expression)* }
+unary_expression = { (MINUS | PLUS)? ~ primary_expression }
+
+primary_expression = { atomic_expression ~ dereference_op* }
+atomic_expression = {
+    cast
+    | function_call
+    | constant
+    | star
+    | column_reference
+    | "(" ~ expression ~ ")"
+}
+
+star = {
+    ASTERISK
+    | qualified_name ~ "." ~ ASTERISK
+}
+column_reference = { identifier }
+dereference_op = { "." ~ identifier }
+
+function_call = {
+    identifier ~ function_args
+}
+
+function_args = {
+    "(" ~ (expression ~ ("," ~ expression)*)? ~ ")"
+}
+
+cast = { ^"cast" ~ "(" ~ expression ~ ^"as" ~ data_type ~ ")" }
+data_type = { identifier }
+
+constant = { NULL | number | boolean_value | STRING }
+
+qualified_name = { identifier ~ ("." ~ identifier)* }
+identifier = { unquoted_identifier | quoted_identifier }
+unquoted_identifier = @{ (ASCII_ALPHA | "_") ~ (ASCII_ALPHA | ASCII_DIGIT | "_")* }
+quoted_identifier = { "`" ~ (!"`" ~ ANY)* ~ "`" }
+
+number = {
+    double_literal
+    | float_literal
+    | decimal_literal
+    | big_int_literal
+    | integer_literal
+}
+
+integer_literal = @{ MINUS? ~ INTEGER_VALUE }
+big_int_literal = @{ MINUS? ~ BIGINT_LITERAL }
+decimal_literal = @{ MINUS? ~ DOUBLE_VALUE }
+float_literal = @{ MINUS? ~ FLOAT_LITERAL }
+double_literal = @{ MINUS? ~ DOUBLE_LITERAL }
+
+INTEGER_VALUE = @{ ASCII_DIGIT+ }
+BIGINT_LITERAL = @{ ASCII_DIGIT+ ~ ^"L" }
+DOUBLE_VALUE = @{ ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT* }
+FLOAT_LITERAL = @{ ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT* ~ ^"F" }
+DOUBLE_LITERAL = @{ ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT* ~ ^"D" }
+
+boolean_value = { ^"true" | ^"false" }
+STRING = ${
+    "'" ~ ( !("'" | "\\") ~ ANY | "\\" ~ ANY )* ~ "'"
+    | "\"" ~ ( !("\"" | "\\") ~ ANY | "\\" ~ ANY )* ~ "\""
+}
+
+NOT = { ^"not" | "!" }
+NULL = { ^"null" }
+PLUS = { "+" }
+MINUS = { "-" }
+ASTERISK = { "*" }
+SLASH = { "/" }
+PERCENT = { "%" }
+AMPERSAND = { "&" }
+PIPE = { "|" }
+HAT = { "^" }
+
+SHIFT_LEFT = { "<<" }
+SHIFT_RIGHT = { ">>" }
+SHIFT_RIGHT_UNSIGNED = { ">>>" }
+
+comparison_operator = { EQ | NEQ | NEQJ | NSEQ | LTE | LT | GTE | GT }
+EQ = { "==" | "=" }
+NEQ = { "<>" }
+NEQJ = { "!=" }
+NSEQ = { "<=>" }
+LT = { "<" }
+LTE = { "<=" | "!>" }
+GT = { ">" }
+GTE = { ">=" | "!<" }
+
+main_keyword = { ^"from" | ^"where" | ^"group" | ^"order" }
+
+WHITESPACE = _{ " " | "\t" | "\r" | "\n" }
+COMMENT = _{ SIMPLE_COMMENT | BRACKETED_COMMENT }
+
+SIMPLE_COMMENT = _{ "--" ~ ("\\\n" | (!"\n" ~ ANY))* ~ ("\r"? ~ "\n")? }
+BRACKETED_COMMENT = _{ "/*" ~ (!"*/" ~ (BRACKETED_COMMENT | ANY))* ~ "*/" }

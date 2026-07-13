@@ -1,0 +1,461 @@
+use itertools::Itertools;
+use pest::Parser;
+use pest::iterators::Pair;
+use pest_derive::Parser;
+use std::sync::Arc;
+
+use crate::core::DataType;
+use crate::core::expr::{Expr, Operator};
+use crate::core::logical_plan::{Filter, LogicalPlan, Project, SubqueryAlias};
+use crate::error::{Error, Result};
+
+#[derive(Parser)]
+#[grammar = "sql/parser.pest"]
+struct FluxSqlParser;
+
+#[derive(Debug)]
+enum Ast {
+    Expr(Expr),
+    Plan(LogicalPlan),
+    Projects(Vec<Expr>),
+}
+
+pub fn parse_expr(sql: &str) -> Result<Expr> {
+    let pair = FluxSqlParser::parse(Rule::single_expression, sql)
+        .map_err(|err| Error::message(err.to_string()))?
+        .next()
+        .ok_or_else(|| Error::message("empty expression"))?;
+    match parse_ast(pair)? {
+        Ast::Expr(expr) => Ok(expr),
+        ast => Err(Error::message(format!("expected expression, got {ast:?}"))),
+    }
+}
+
+pub fn parse_query(sql: &str) -> Result<LogicalPlan> {
+    let pair = FluxSqlParser::parse(Rule::single_query, sql)
+        .map_err(|err| Error::message(err.to_string()))?
+        .next()
+        .ok_or_else(|| Error::message("empty query"))?;
+    match parse_ast(pair)? {
+        Ast::Plan(plan) => Ok(plan),
+        ast => Err(Error::message(format!("expected query, got {ast:?}"))),
+    }
+}
+
+fn parse_ast(mut pair: Pair<Rule>) -> Result<Ast> {
+    loop {
+        match pair.as_rule() {
+            Rule::single_query | Rule::single_expression => pair = pair.into_inner().next().unwrap(),
+            Rule::query_primary => return parse_query_primary(pair),
+            Rule::named_expression_seq => return parse_named_expression_seq(pair).map(Ast::Projects),
+            Rule::table_name_relation => return parse_table_name_relation(pair).map(Ast::Plan),
+            Rule::function_call => return parse_function_call(pair).map(Ast::Expr),
+            Rule::constant => return parse_constant(pair).map(Ast::Expr),
+            Rule::star => return parse_star(pair).map(Ast::Expr),
+            Rule::column_reference => return parse_column_reference(pair).map(Ast::Expr),
+            Rule::cast => return parse_cast(pair).map(Ast::Expr),
+            Rule::logical_not_expression => return parse_logical_not_expression(pair),
+            Rule::predicate_expression => return parse_predicate_expression(pair).map(Ast::Expr),
+            Rule::logical_and_expression => return parse_logical_chain(pair, Operator::And),
+            Rule::logical_or_expression => return parse_logical_chain(pair, Operator::Or),
+            Rule::add_sub_expression
+            | Rule::mul_div_expression
+            | Rule::bit_shift_expression
+            | Rule::bit_and_expression
+            | Rule::bit_xor_expression
+            | Rule::bit_or_expression => return parse_binary_chain(pair).map(Ast::Expr),
+            Rule::comparison_expression => return parse_comparison_expression(pair).map(Ast::Expr),
+            Rule::unary_expression => return parse_unary_expression(pair),
+            Rule::primary_expression => return parse_primary_expression(pair),
+            _ => {
+                let mut pairs = pair.into_inner();
+                if pairs.len() == 1 {
+                    pair = pairs.next().unwrap();
+                } else {
+                    return Err(Error::message(format!(
+                        "expected single child but found {}: {}",
+                        pairs.len(),
+                        pairs.map(|pair| pair.as_str()).join(", ")
+                    )));
+                }
+            }
+        }
+    }
+}
+
+fn parse_query_primary(pair: Pair<Rule>) -> Result<Ast> {
+    let mut project_list = Vec::new();
+    let mut child = LogicalPlan::OneRowRelation;
+    let mut filter = None;
+
+    for item in pair.into_inner() {
+        match item.as_rule() {
+            Rule::select_clause => match parse_ast(item)? {
+                Ast::Projects(projects) => project_list = projects,
+                ast => return Err(Error::message(format!("expected projects, got {ast:?}"))),
+            },
+            Rule::from_clause => {
+                let relation = item.into_inner().next().unwrap();
+                match parse_ast(relation)? {
+                    Ast::Plan(plan) => child = plan,
+                    ast => return Err(Error::message(format!("expected relation, got {ast:?}"))),
+                }
+            }
+            Rule::where_clause => {
+                filter = Some(parse_expression(item)?);
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(condition) = filter {
+        child = LogicalPlan::Filter(Filter {
+            condition,
+            child: Arc::new(child),
+        });
+    }
+
+    Ok(Ast::Plan(LogicalPlan::Project(Project {
+        project_list,
+        child: Arc::new(child),
+    })))
+}
+
+fn parse_table_name_relation(pair: Pair<Rule>) -> Result<LogicalPlan> {
+    let mut pairs = pair.into_inner();
+    let name = parse_identifier(pairs.next().unwrap())?.to_string();
+    let alias = pairs.next().map(parse_identifier).transpose()?.map(ToString::to_string);
+    let relation = LogicalPlan::UnresolvedRelation(name);
+    Ok(match alias {
+        Some(alias) => LogicalPlan::SubqueryAlias(SubqueryAlias::new(alias, Arc::new(relation))),
+        None => relation,
+    })
+}
+
+fn parse_named_expression_seq(pair: Pair<Rule>) -> Result<Vec<Expr>> {
+    let mut expressions = Vec::new();
+    for named_expr in pair.into_inner() {
+        let pairs = named_expr.into_inner().collect::<Vec<_>>();
+        if pairs.len() == 1 {
+            expressions.push(parse_expression(pairs[0].clone())?);
+        } else {
+            let expr = parse_expression(pairs[0].clone())?;
+            let alias = parse_identifier(pairs.last().unwrap().clone())?;
+            expressions.push(expr.alias(alias));
+        }
+    }
+    Ok(expressions)
+}
+
+fn parse_expression(pair: Pair<Rule>) -> Result<Expr> {
+    match parse_ast(pair)? {
+        Ast::Expr(expr) => Ok(expr),
+        ast => Err(Error::message(format!("expected expression, got {ast:?}"))),
+    }
+}
+
+fn parse_logical_not_expression(pair: Pair<Rule>) -> Result<Ast> {
+    let pairs = pair.into_inner().collect::<Vec<_>>();
+    let expr = parse_expression(pairs.last().unwrap().clone())?;
+    if pairs.len() == 2 {
+        Ok(Ast::Expr(expr.not()))
+    } else {
+        Ok(Ast::Expr(expr))
+    }
+}
+
+fn parse_logical_chain(pair: Pair<Rule>, op: Operator) -> Result<Ast> {
+    let mut pairs = pair.into_inner();
+    let mut expr = parse_expression(pairs.next().unwrap())?;
+    for next in pairs {
+        expr = expr.binary(op.clone(), parse_expression(next)?);
+    }
+    Ok(Ast::Expr(expr))
+}
+
+fn parse_predicate_expression(pair: Pair<Rule>) -> Result<Expr> {
+    let mut pairs = pair.into_inner();
+    let expr = parse_expression(pairs.next().unwrap())?;
+    let Some(predicate) = pairs.next() else {
+        return Ok(expr);
+    };
+
+    let predicate = predicate.into_inner().next().unwrap();
+    match predicate.as_rule() {
+        Rule::predicate_null => {
+            if predicate.into_inner().next().is_some() {
+                Ok(expr.is_not_null())
+            } else {
+                Ok(expr.is_null())
+            }
+        }
+        Rule::predicate_in => parse_predicate_in(expr, predicate),
+        _ => Err(Error::message(format!("unsupported predicate {:?}", predicate.as_rule()))),
+    }
+}
+
+fn parse_predicate_in(value: Expr, predicate: Pair<Rule>) -> Result<Expr> {
+    let mut negated = false;
+    let mut list = Vec::new();
+    for item in predicate.into_inner() {
+        match item.as_rule() {
+            Rule::NOT => negated = true,
+            _ => list.push(parse_expression(item)?),
+        }
+    }
+    let expr = value.in_list(list);
+    Ok(if negated { expr.not() } else { expr })
+}
+
+fn parse_comparison_expression(pair: Pair<Rule>) -> Result<Expr> {
+    let mut pairs = pair.into_inner();
+    let left = parse_expression(pairs.next().unwrap())?;
+    let Some(op_pair) = pairs.next() else {
+        return Ok(left);
+    };
+    let op = parse_comparison_operator(op_pair.into_inner().next().unwrap())?;
+    let right = parse_expression(pairs.next().unwrap())?;
+    Ok(left.binary(op, right))
+}
+
+fn parse_binary_chain(pair: Pair<Rule>) -> Result<Expr> {
+    let mut pairs = pair.into_inner();
+    let mut expr = parse_expression(pairs.next().unwrap())?;
+    while let Some(op_pair) = pairs.next() {
+        let right = parse_expression(pairs.next().unwrap())?;
+        expr = expr.binary(parse_binary_operator(op_pair)?, right);
+    }
+    Ok(expr)
+}
+
+fn parse_unary_expression(pair: Pair<Rule>) -> Result<Ast> {
+    let mut pairs = pair.into_inner();
+    if pairs.len() == 1 {
+        return Ok(Ast::Expr(parse_expression(pairs.next().unwrap())?));
+    }
+
+    let op = pairs.next().unwrap();
+    let expr = parse_expression(pairs.next().unwrap())?;
+    match op.as_rule() {
+        Rule::PLUS => Ok(Ast::Expr(expr)),
+        Rule::MINUS => Ok(Ast::Expr(Expr::int_lit(0).binary(Operator::Minus, expr))),
+        _ => Err(Error::message(format!("unsupported unary operator {:?}", op.as_rule()))),
+    }
+}
+
+fn parse_primary_expression(pair: Pair<Rule>) -> Result<Ast> {
+    let mut pairs = pair.into_inner();
+    let mut expr = parse_expression(pairs.next().unwrap())?;
+    for part in pairs {
+        match part.as_rule() {
+            Rule::dereference_op => {
+                let name = parse_identifier(part.into_inner().next().unwrap())?.to_string();
+                match expr {
+                    Expr::UnresolvedAttribute(mut parts) => {
+                        parts.push(name);
+                        expr = Expr::UnresolvedAttribute(parts);
+                    }
+                    _ => {
+                        return Err(Error::message("dereference is only supported on unresolved attributes for now"));
+                    }
+                }
+            }
+            _ => return Err(Error::message(format!("unsupported primary suffix {:?}", part.as_rule()))),
+        }
+    }
+    Ok(Ast::Expr(expr))
+}
+
+fn parse_function_call(pair: Pair<Rule>) -> Result<Expr> {
+    let mut pairs = pair.into_inner();
+    let name = parse_identifier(pairs.next().unwrap())?.to_string();
+    let args_pair = pairs.next().unwrap();
+    let args = args_pair.into_inner().map(parse_expression).collect::<Result<Vec<_>>>()?;
+    Ok(Expr::unresolved_function(name, args))
+}
+
+fn parse_cast(pair: Pair<Rule>) -> Result<Expr> {
+    let mut pairs = pair.into_inner();
+    let child = parse_expression(pairs.next().unwrap())?;
+    let data_type = parse_identifier(pairs.next().unwrap())?.parse::<DataType>()?;
+    Ok(child.cast(data_type))
+}
+
+fn parse_constant(pair: Pair<Rule>) -> Result<Expr> {
+    let inner = pair.into_inner().next().unwrap();
+    match inner.as_rule() {
+        Rule::NULL => Ok(Expr::null_lit()),
+        Rule::number => parse_number(inner.into_inner().next().unwrap()),
+        Rule::boolean_value => Ok(Expr::boolean_lit(inner.as_str().eq_ignore_ascii_case("true"))),
+        Rule::STRING => parse_string_constant(inner).map(Expr::string_lit),
+        _ => Err(Error::message(format!("unsupported constant {:?}", inner.as_rule()))),
+    }
+}
+
+fn parse_number(pair: Pair<Rule>) -> Result<Expr> {
+    match pair.as_rule() {
+        Rule::integer_literal => {
+            let value = pair
+                .as_str()
+                .parse::<i64>()
+                .map_err(|err| Error::message(format!("invalid integer literal '{}': {err}", pair.as_str())))?;
+            if i32::try_from(value).is_ok() {
+                Ok(Expr::int_lit(value as i32))
+            } else {
+                Ok(Expr::long_lit(value))
+            }
+        }
+        Rule::big_int_literal => {
+            let text = pair.as_str();
+            let text = &text[..text.len() - 1];
+            text.parse::<i64>()
+                .map(Expr::long_lit)
+                .map_err(|err| Error::message(format!("invalid bigint literal '{}': {err}", pair.as_str())))
+        }
+        Rule::decimal_literal => pair
+            .as_str()
+            .parse::<f64>()
+            .map(Expr::double_lit)
+            .map_err(|err| Error::message(format!("invalid decimal literal '{}': {err}", pair.as_str()))),
+        Rule::float_literal => {
+            let text = pair.as_str();
+            let text = &text[..text.len() - 1];
+            text.parse::<f32>()
+                .map(Expr::float_lit)
+                .map_err(|err| Error::message(format!("invalid float literal '{}': {err}", pair.as_str())))
+        }
+        Rule::double_literal => {
+            let text = pair.as_str();
+            let text = &text[..text.len() - 1];
+            text.parse::<f64>()
+                .map(Expr::double_lit)
+                .map_err(|err| Error::message(format!("invalid double literal '{}': {err}", pair.as_str())))
+        }
+        _ => Err(Error::message(format!("unsupported number literal {:?}", pair.as_rule()))),
+    }
+}
+
+fn parse_string_constant(pair: Pair<Rule>) -> Result<String> {
+    let raw = pair.as_str();
+    let raw = &raw[1..raw.len() - 1];
+    let mut result = String::new();
+    let mut chars = raw.chars();
+
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(escaped) = chars.next() {
+                match escaped {
+                    '\\' => result.push('\\'),
+                    '\'' => result.push('\''),
+                    '"' => result.push('"'),
+                    'n' => result.push('\n'),
+                    't' => result.push('\t'),
+                    'r' => result.push('\r'),
+                    other => result.push(other),
+                }
+            }
+        } else {
+            result.push(ch);
+        }
+    }
+
+    Ok(result)
+}
+
+fn parse_star(pair: Pair<Rule>) -> Result<Expr> {
+    let pairs = pair.into_inner().collect::<Vec<_>>();
+    if pairs.len() <= 1 {
+        Ok(Expr::UnresolvedStar(Vec::new()))
+    } else {
+        let target = pairs
+            .into_iter()
+            .take_while(|pair| pair.as_rule() != Rule::ASTERISK)
+            .map(parse_identifier)
+            .map_ok(ToString::to_string)
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Expr::UnresolvedStar(target))
+    }
+}
+
+fn parse_column_reference(pair: Pair<Rule>) -> Result<Expr> {
+    Ok(Expr::attr(parse_identifier(pair)?))
+}
+
+fn parse_identifier(mut pair: Pair<'_, Rule>) -> Result<&str> {
+    loop {
+        match pair.as_rule() {
+            Rule::unquoted_identifier => return Ok(pair.as_str()),
+            Rule::quoted_identifier => {
+                let text = pair.as_str();
+                return Ok(&text[1..text.len() - 1]);
+            }
+            _ => {
+                let mut pairs = pair.into_inner();
+                if pairs.len() == 1 {
+                    pair = pairs.next().unwrap();
+                } else {
+                    return Err(Error::message(format!("identifier expected one child, got {}", pairs.len())));
+                }
+            }
+        }
+    }
+}
+
+fn parse_binary_operator(pair: Pair<Rule>) -> Result<Operator> {
+    match pair.as_rule() {
+        Rule::PLUS => Ok(Operator::Plus),
+        Rule::MINUS => Ok(Operator::Minus),
+        Rule::ASTERISK => Ok(Operator::Multiply),
+        Rule::SLASH => Ok(Operator::Divide),
+        Rule::PERCENT => Ok(Operator::Modulo),
+        Rule::AMPERSAND => Ok(Operator::BitAnd),
+        Rule::PIPE => Ok(Operator::BitOr),
+        Rule::HAT => Ok(Operator::BitXor),
+        Rule::SHIFT_LEFT => Ok(Operator::BitShiftLeft),
+        Rule::SHIFT_RIGHT => Ok(Operator::BitShiftRight),
+        Rule::SHIFT_RIGHT_UNSIGNED => Ok(Operator::BitShiftRightUnsigned),
+        _ => Err(Error::message(format!("unsupported binary operator {:?}", pair.as_rule()))),
+    }
+}
+
+fn parse_comparison_operator(pair: Pair<Rule>) -> Result<Operator> {
+    match pair.as_rule() {
+        Rule::EQ => Ok(Operator::Eq),
+        Rule::NEQ | Rule::NEQJ | Rule::NSEQ => Ok(Operator::NotEq),
+        Rule::LT => Ok(Operator::Lt),
+        Rule::LTE => Ok(Operator::LtEq),
+        Rule::GT => Ok(Operator::Gt),
+        Rule::GTE => Ok(Operator::GtEq),
+        _ => Err(Error::message(format!("unsupported comparison operator {:?}", pair.as_rule()))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_arithmetic_predicate() {
+        let expr = parse_expr("id % 2 = 0").unwrap();
+        assert!(matches!(
+            expr,
+            Expr::BinaryOperator(crate::core::expr::BinaryOperator { op: Operator::Eq, .. })
+        ));
+    }
+
+    #[test]
+    fn parse_select_where() {
+        let plan = parse_query("select id, name as user_name from tbl where id > 1").unwrap();
+        let LogicalPlan::Project(project) = plan else {
+            panic!("expected project");
+        };
+        assert_eq!(project.project_list.len(), 2);
+        assert!(matches!(project.child.as_ref(), LogicalPlan::Filter(_)));
+    }
+
+    #[test]
+    fn parse_function_and_cast() {
+        let expr = parse_expr("cast(substr(name, 1, 2) as string)").unwrap();
+        assert!(matches!(expr, Expr::Cast(_)));
+    }
+}
