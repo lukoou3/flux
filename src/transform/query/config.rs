@@ -4,6 +4,7 @@ use crate::config::{InputSchema, TransformConfig, TransformOuter, TransformProvi
 use crate::core::Schema;
 use crate::error::{Error, Result};
 use crate::transform::Transform;
+use crate::transform::query::QueryPlan;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct QueryTransformConfig {
@@ -25,13 +26,16 @@ impl TransformConfig for QueryTransformConfig {
                 "query transform '{name}' currently expects exactly one input schema"
             )));
         }
+        let input_schema = input_schemas.into_iter().next().unwrap().schema;
+        let plan = QueryPlan::compile(&self.sql, &input_schema)?;
         Ok(Box::new(QueryTransformProvider {
             name: name.to_string(),
             inputs: outer.inputs.clone(),
             key_by: outer.key_by.clone(),
             parallelism: outer.parallelism,
             sql: self.sql.clone(),
-            output_schema: input_schemas.into_iter().next().unwrap().schema,
+            output_schema: plan.output_schema().clone(),
+            plan,
         }))
     }
 }
@@ -44,6 +48,7 @@ pub struct QueryTransformProvider {
     pub parallelism: Option<usize>,
     pub sql: String,
     pub output_schema: Schema,
+    pub plan: QueryPlan,
 }
 
 impl TransformProvider for QueryTransformProvider {
@@ -56,6 +61,6 @@ impl TransformProvider for QueryTransformProvider {
     }
 
     fn create_transform(&self) -> Result<Box<dyn Transform>> {
-        Err(Error::message("query transform runtime is not implemented yet"))
+        Ok(Box::new(self.plan.create_transform()?))
     }
 }

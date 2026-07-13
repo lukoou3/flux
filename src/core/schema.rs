@@ -1,6 +1,7 @@
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 
+use crate::core::expr::AttributeReference;
 use crate::error::{Error, Result};
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -12,6 +13,20 @@ pub enum DataType {
     Double,
     Boolean,
     String,
+}
+
+impl DataType {
+    pub fn is_numeric(&self) -> bool {
+        matches!(self, DataType::Int | DataType::Long | DataType::Float | DataType::Double)
+    }
+
+    pub fn is_integral(&self) -> bool {
+        matches!(self, DataType::Int | DataType::Long)
+    }
+
+    pub fn is_boolean(&self) -> bool {
+        matches!(self, DataType::Boolean)
+    }
 }
 
 impl FromStr for DataType {
@@ -94,6 +109,13 @@ impl Schema {
 
     pub fn index_of(&self, name: &str) -> Option<usize> {
         self.fields.iter().position(|field| field.name == name)
+    }
+
+    pub fn to_attributes(&self) -> Vec<AttributeReference> {
+        self.fields
+            .iter()
+            .map(|field| AttributeReference::new(field.name.clone(), field.data_type.clone()))
+            .collect()
     }
 }
 

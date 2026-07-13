@@ -137,7 +137,11 @@ fn parse_named_expression_seq(pair: Pair<Rule>) -> Result<Vec<Expr>> {
     for named_expr in pair.into_inner() {
         let pairs = named_expr.into_inner().collect::<Vec<_>>();
         if pairs.len() == 1 {
-            expressions.push(parse_expression(pairs[0].clone())?);
+            let expr = parse_expression(pairs[0].clone())?;
+            expressions.push(match expr {
+                Expr::Alias(_) | Expr::AttributeReference(_) | Expr::UnresolvedAttribute(_) | Expr::UnresolvedStar(_) => expr,
+                expr => Expr::UnresolvedAlias(Box::new(expr)),
+            });
         } else {
             let expr = parse_expression(pairs[0].clone())?;
             let alias = parse_identifier(pairs.last().unwrap().clone())?;

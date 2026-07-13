@@ -1,0 +1,83 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::core::Schema;
+use crate::core::analysis::Analyzer;
+use crate::core::expr::Expr;
+use crate::core::logical_plan::{Expression, Filter, LogicalPlan, RelationPlaceholder};
+use crate::error::{Error, Result};
+use crate::sql;
+
+pub fn sql_plan(sql_text: &str, schema: &Schema) -> Result<LogicalPlan> {
+    let plan = sql::parse_query(sql_text)?;
+    Analyzer::new(temp_views(schema)).analyze(plan)
+}
+
+pub fn parse_filter(condition: &str, schema: &Schema) -> Result<Filter> {
+    let condition = sql::parse_expr(condition)?;
+    let plan = LogicalPlan::Filter(Filter::new(condition, Arc::new(relation(schema))));
+    match Analyzer::new(HashMap::new()).analyze(plan)? {
+        LogicalPlan::Filter(filter) => Ok(filter),
+        plan => Err(Error::message(format!("expected filter plan, got {plan:?}"))),
+    }
+}
+
+pub fn parse_expr(sql_text: &str, schema: &Schema) -> Result<Expression> {
+    let expr = sql::parse_expr(sql_text)?;
+    let expr = match expr {
+        Expr::Alias(_) | Expr::AttributeReference(_) | Expr::UnresolvedAttribute(_) => expr,
+        expr => Expr::UnresolvedAlias(Box::new(expr)),
+    };
+    let plan = LogicalPlan::Expression(Expression::new(expr, Arc::new(relation(schema))));
+    match Analyzer::new(HashMap::new()).analyze(plan)? {
+        LogicalPlan::Expression(expression) => Ok(expression),
+        plan => Err(Error::message(format!("expected expression plan, got {plan:?}"))),
+    }
+}
+
+fn temp_views(schema: &Schema) -> HashMap<String, RelationPlaceholder> {
+    HashMap::from([("tbl".to_string(), relation_placeholder("tbl", schema))])
+}
+
+fn relation(schema: &Schema) -> LogicalPlan {
+    LogicalPlan::RelationPlaceholder(relation_placeholder("tbl", schema))
+}
+
+fn relation_placeholder(name: &str, schema: &Schema) -> RelationPlaceholder {
+    RelationPlaceholder::new(name, schema.to_attributes())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::core::logical_plan::LogicalPlan;
+    use crate::core::parse_schema;
+
+    use super::*;
+
+    #[test]
+    fn analyze_sql_plan() {
+        let schema = parse_schema("id int, age int").unwrap();
+        let plan = sql_plan("select id, age + 1 as next_age from tbl where age > 18", &schema).unwrap();
+
+        let output = plan.output().unwrap();
+        assert_eq!(output[0].name, "id");
+        assert_eq!(output[1].name, "next_age");
+        assert!(matches!(plan, LogicalPlan::Project(_)));
+    }
+
+    #[test]
+    fn analyze_filter() {
+        let schema = parse_schema("id int, age int").unwrap();
+        let filter = parse_filter("age > 18", &schema).unwrap();
+
+        assert_eq!(filter.condition.data_type(), Some(&crate::core::DataType::Boolean));
+    }
+
+    #[test]
+    fn analyze_expression() {
+        let schema = parse_schema("id int, age int").unwrap();
+        let expression = parse_expr("age + 1", &schema).unwrap();
+
+        assert_eq!(expression.expr.to_attribute().unwrap().name, "(`age` + 1)");
+    }
+}

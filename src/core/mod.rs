@@ -1,10 +1,12 @@
 //! Shared data model and SQL execution primitives.
 
+pub mod analysis;
 pub mod data;
 pub mod expr;
 pub mod logical_plan;
 pub mod physical_expr;
 pub mod schema;
+pub mod sql_utils;
 pub mod tree_node;
 
 pub use data::*;
