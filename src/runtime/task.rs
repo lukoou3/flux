@@ -1,0 +1,143 @@
+use crossbeam_channel::{Receiver, Select};
+
+use crate::core::RowRef;
+use crate::error::{Error, Result};
+use crate::runtime::{ExchangeSet, ExecutionTask, RuntimeOperator, StreamRecord};
+use crate::transform::Collector;
+
+pub(crate) struct ChainTask {
+    name: String,
+    operators: Vec<RuntimeOperator>,
+    inputs: Vec<Receiver<StreamRecord>>,
+    exchanges: ExchangeSet,
+}
+
+impl ChainTask {
+    pub(crate) fn from_execution_task(task: ExecutionTask) -> Self {
+        Self {
+            name: task.name,
+            operators: task.operators,
+            inputs: task.inputs,
+            exchanges: task.exchanges,
+        }
+    }
+
+    pub(crate) fn name(&self) -> String {
+        self.name.clone()
+    }
+
+    pub(crate) fn run(mut self) -> Result<()> {
+        open_operators(&mut self.operators)?;
+        let result = if self.inputs.is_empty() {
+            run_source_chain(&mut self.operators, &mut self.exchanges)
+        } else {
+            run_input_chain(&mut self.operators, self.inputs, &mut self.exchanges)
+        };
+        let close_result = close_operators(&mut self.operators);
+        result.and(close_result)
+    }
+}
+
+fn run_source_chain(operators: &mut [RuntimeOperator], exchanges: &mut ExchangeSet) -> Result<()> {
+    let Some(RuntimeOperator::Source(_)) = operators.first() else {
+        return Err(Error::message("source chain must start with a source operator"));
+    };
+
+    loop {
+        let row = match &mut operators[0] {
+            RuntimeOperator::Source(source) => source.poll_next()?,
+            _ => unreachable!("checked above"),
+        };
+        let Some(row) = row else {
+            exchanges.end()?;
+            break;
+        };
+        process_operators(&mut operators[1..], row, exchanges)?;
+    }
+    Ok(())
+}
+
+fn run_input_chain(
+    operators: &mut [RuntimeOperator],
+    mut receivers: Vec<Receiver<StreamRecord>>,
+    exchanges: &mut ExchangeSet,
+) -> Result<()> {
+    while !receivers.is_empty() {
+        let mut select = Select::new();
+        for receiver in &receivers {
+            select.recv(receiver);
+        }
+
+        let operation = select.select();
+        let index = operation.index();
+        match operation.recv(&receivers[index]) {
+            Ok(StreamRecord::Data(row)) => {
+                process_operators(operators, row, exchanges)?;
+            }
+            Ok(StreamRecord::End) => {
+                receivers.swap_remove(index);
+            }
+            Err(_) => {
+                receivers.swap_remove(index);
+            }
+        }
+    }
+    exchanges.end()?;
+    Ok(())
+}
+
+fn process_operators(operators: &mut [RuntimeOperator], row: RowRef, exchanges: &mut ExchangeSet) -> Result<()> {
+    let Some((operator, rest)) = operators.split_first_mut() else {
+        return exchanges.emit(None, row);
+    };
+
+    match operator {
+        RuntimeOperator::Source(_) => Err(Error::message("source operator is only supported at the start of a source chain")),
+        RuntimeOperator::Transform(transform) => {
+            let mut collector = ChainCollector { rest, exchanges };
+            transform.process(row, &mut collector)
+        }
+        RuntimeOperator::Sink(sink) => sink.invoke(row.as_ref()),
+    }
+}
+
+fn open_operators(operators: &mut [RuntimeOperator]) -> Result<()> {
+    for operator in operators {
+        match operator {
+            RuntimeOperator::Source(source) => source.open()?,
+            RuntimeOperator::Transform(transform) => transform.open()?,
+            RuntimeOperator::Sink(sink) => sink.open()?,
+        }
+    }
+    Ok(())
+}
+
+fn close_operators(operators: &mut [RuntimeOperator]) -> Result<()> {
+    for operator in operators.iter_mut().rev() {
+        match operator {
+            RuntimeOperator::Source(source) => source.close()?,
+            RuntimeOperator::Transform(transform) => transform.close()?,
+            RuntimeOperator::Sink(sink) => sink.close()?,
+        }
+    }
+    Ok(())
+}
+
+struct ChainCollector<'a> {
+    rest: &'a mut [RuntimeOperator],
+    exchanges: &'a mut ExchangeSet,
+}
+
+impl Collector for ChainCollector<'_> {
+    fn collect(&mut self, output: Option<&str>, row: RowRef) -> Result<()> {
+        if output.is_some() {
+            if !self.rest.is_empty() {
+                return Err(Error::message(
+                    "named transform output cannot continue inside the current linear chain yet",
+                ));
+            }
+            return self.exchanges.emit(output, row);
+        }
+        process_operators(self.rest, row, self.exchanges)
+    }
+}

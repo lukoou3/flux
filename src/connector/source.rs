@@ -1,4 +1,4 @@
-﻿use crate::core::RowRef;
+use crate::core::RowRef;
 use crate::error::Result;
 
 pub trait Source: Send {
