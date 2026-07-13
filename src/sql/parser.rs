@@ -458,4 +458,13 @@ mod tests {
         let expr = parse_expr("cast(substr(name, 1, 2) as string)").unwrap();
         assert!(matches!(expr, Expr::Cast(_)));
     }
+
+    #[test]
+    fn parse_null_literal_type() {
+        let expr = parse_expr("null").unwrap();
+        let Expr::Literal(literal) = expr else {
+            panic!("expected literal");
+        };
+        assert_eq!(literal.data_type, DataType::Null);
+    }
 }

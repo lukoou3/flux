@@ -25,6 +25,13 @@ impl CsvDecoder {
             .map_err(|err| Error::message(format!("csv field '{}' is not valid utf-8: {err}", field.name)))?;
 
         match field.data_type {
+            DataType::Null => {
+                if text.eq_ignore_ascii_case("null") {
+                    Ok(Value::Null)
+                } else {
+                    Err(Error::message(format!("field '{}' expects null, got '{text}'", field.name)))
+                }
+            }
             DataType::Int => text
                 .parse::<i32>()
                 .map(Value::Int)

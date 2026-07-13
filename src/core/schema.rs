@@ -5,6 +5,7 @@ use crate::error::{Error, Result};
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum DataType {
+    Null,
     Int,
     Long,
     Float,
@@ -18,6 +19,7 @@ impl FromStr for DataType {
 
     fn from_str(value: &str) -> Result<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
+            "null" | "void" => Ok(DataType::Null),
             "int" | "integer" => Ok(DataType::Int),
             "long" | "bigint" => Ok(DataType::Long),
             "float" => Ok(DataType::Float),
@@ -32,6 +34,7 @@ impl FromStr for DataType {
 impl Display for DataType {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
+            DataType::Null => write!(f, "null"),
             DataType::Int => write!(f, "int"),
             DataType::Long => write!(f, "long"),
             DataType::Float => write!(f, "float"),
@@ -150,6 +153,12 @@ mod tests {
         assert_eq!(schema.field(0).name, "id");
         assert_eq!(schema.field(1).data_type, DataType::String);
         assert_eq!(schema.index_of("active"), Some(2));
+    }
+
+    #[test]
+    fn parse_null_type() {
+        let schema = parse_schema("placeholder null").unwrap();
+        assert_eq!(schema.field(0).data_type, DataType::Null);
     }
 
     #[test]

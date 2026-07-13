@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use itertools::Itertools;
@@ -87,7 +86,7 @@ impl Expr {
     }
 
     pub fn lit(value: Value, data_type: DataType) -> Self {
-        Self::Literal(Literal::new(value, Some(data_type)))
+        Self::Literal(Literal::new(value, data_type))
     }
 
     pub fn int_lit(value: i32) -> Self {
@@ -210,7 +209,7 @@ impl Expr {
             Expr::AttributeReference(attribute) => Some(&attribute.data_type),
             Expr::Alias(alias) => alias.child.data_type(),
             Expr::Cast(cast) => Some(&cast.data_type),
-            Expr::Literal(literal) => literal.data_type.as_ref(),
+            Expr::Literal(literal) => Some(&literal.data_type),
             Expr::Not(_) | Expr::IsNull(_) | Expr::IsNotNull(_) | Expr::Like(_) | Expr::RLike(_) | Expr::In(_) => {
                 Some(&DataType::Boolean)
             }
@@ -521,21 +520,22 @@ impl ExprIdGenerator {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Literal {
     pub value: Value,
-    pub data_type: Option<DataType>,
+    pub data_type: DataType,
 }
 
 impl Literal {
-    pub fn new(value: Value, data_type: Option<DataType>) -> Self {
+    pub fn new(value: Value, data_type: DataType) -> Self {
         Self { value, data_type }
     }
 
     pub fn null() -> Self {
-        Self::new(Value::Null, None)
+        Self::new(Value::Null, DataType::Null)
     }
 
     pub fn sql(&self) -> String {
         match (&self.value, &self.data_type) {
-            (Value::Null, _) => "null".to_string(),
+            (Value::Null, DataType::Null) => "null".to_string(),
+            (Value::Null, data_type) => format!("cast(null as {data_type})"),
             (Value::String(value), _) => {
                 format!("'{}'", value.as_str().replace('\\', "\\\\").replace('\'', "\\'"))
             }
@@ -655,8 +655,4 @@ impl PartialOrd for Operator {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some((*self as u8).cmp(&(*other as u8)))
     }
-}
-
-impl Hash for ExprIdGenerator {
-    fn hash<H: Hasher>(&self, _state: &mut H) {}
 }
