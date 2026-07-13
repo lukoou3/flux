@@ -1,6 +1,6 @@
 //! Transform operators such as query, router, execute, lookup, and aggregate.
 
-use crate::core::RowRef;
+use crate::core::RowView;
 use crate::error::Result;
 
 pub mod passthrough;
@@ -16,7 +16,7 @@ pub trait Transform: Send {
         Ok(())
     }
 
-    fn process(&mut self, row: RowRef, collector: &mut dyn Collector) -> Result<()>;
+    fn process(&mut self, row: RowView<'_>, collector: &mut dyn Collector) -> Result<()>;
 
     fn close(&mut self) -> Result<()> {
         Ok(())
@@ -24,5 +24,5 @@ pub trait Transform: Send {
 }
 
 pub trait Collector {
-    fn collect(&mut self, output: Option<&str>, row: RowRef) -> Result<()>;
+    fn collect(&mut self, output: Option<&str>, row: RowView<'_>) -> Result<()>;
 }

@@ -1,32 +1,28 @@
 use std::fmt::{Display, Formatter};
 
-use crate::core::data::{Row, RowRef, Value};
+use crate::core::data::{Row, Value};
 
 #[derive(Clone, Debug)]
-pub struct JoinedRow {
-    left: RowRef,
-    right: RowRef,
+pub struct JoinedRow<'a> {
+    left: &'a dyn Row,
+    right: &'a dyn Row,
 }
 
-impl JoinedRow {
-    pub fn new(left: RowRef, right: RowRef) -> Self {
+impl<'a> JoinedRow<'a> {
+    pub fn new(left: &'a dyn Row, right: &'a dyn Row) -> Self {
         Self { left, right }
     }
 
-    pub fn left(&self) -> &RowRef {
-        &self.left
+    pub fn left(&self) -> &dyn Row {
+        self.left
     }
 
-    pub fn right(&self) -> &RowRef {
-        &self.right
-    }
-
-    pub fn into_row_ref(self) -> RowRef {
-        std::sync::Arc::new(self)
+    pub fn right(&self) -> &dyn Row {
+        self.right
     }
 }
 
-impl Row for JoinedRow {
+impl Row for JoinedRow<'_> {
     fn len(&self) -> usize {
         self.left.len() + self.right.len()
     }
@@ -40,7 +36,7 @@ impl Row for JoinedRow {
     }
 }
 
-impl Display for JoinedRow {
+impl Display for JoinedRow<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(f, "[")?;
         for index in 0..self.len() {

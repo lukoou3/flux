@@ -1,6 +1,6 @@
 use crossbeam_channel::{Receiver, Select};
 
-use crate::core::RowRef;
+use crate::core::RowView;
 use crate::error::{Error, Result};
 use crate::runtime::{ExchangeSet, ExecutionTask, RuntimeOperator, StreamRecord};
 use crate::transform::Collector;
@@ -52,7 +52,7 @@ fn run_source_chain(operators: &mut [RuntimeOperator], exchanges: &mut ExchangeS
             exchanges.end()?;
             break;
         };
-        process_operators(&mut operators[1..], row, exchanges)?;
+        process_operators(&mut operators[1..], RowView::shared(row), exchanges)?;
     }
     Ok(())
 }
@@ -72,7 +72,7 @@ fn run_input_chain(
         let index = operation.index();
         match operation.recv(&receivers[index]) {
             Ok(StreamRecord::Data(row)) => {
-                process_operators(operators, row, exchanges)?;
+                process_operators(operators, RowView::shared(row), exchanges)?;
             }
             Ok(StreamRecord::End) => {
                 receivers.swap_remove(index);
@@ -86,7 +86,7 @@ fn run_input_chain(
     Ok(())
 }
 
-fn process_operators(operators: &mut [RuntimeOperator], row: RowRef, exchanges: &mut ExchangeSet) -> Result<()> {
+fn process_operators(operators: &mut [RuntimeOperator], row: RowView<'_>, exchanges: &mut ExchangeSet) -> Result<()> {
     let Some((operator, rest)) = operators.split_first_mut() else {
         return exchanges.emit(None, row);
     };
@@ -97,7 +97,7 @@ fn process_operators(operators: &mut [RuntimeOperator], row: RowRef, exchanges: 
             let mut collector = ChainCollector { rest, exchanges };
             transform.process(row, &mut collector)
         }
-        RuntimeOperator::Sink(sink) => sink.invoke(row.as_ref()),
+        RuntimeOperator::Sink(sink) => sink.invoke(row.as_row()),
     }
 }
 
@@ -129,7 +129,7 @@ struct ChainCollector<'a> {
 }
 
 impl Collector for ChainCollector<'_> {
-    fn collect(&mut self, output: Option<&str>, row: RowRef) -> Result<()> {
+    fn collect(&mut self, output: Option<&str>, row: RowView<'_>) -> Result<()> {
         if output.is_some() {
             if !self.rest.is_empty() {
                 return Err(Error::message(

@@ -3,9 +3,38 @@ use std::sync::Arc;
 
 use crate::core::data::Value;
 
-pub type RowRef = Arc<dyn Row>;
+pub type RowRef = Arc<dyn Row + Send + Sync>;
 
-pub trait Row: Debug + Display + Send + Sync {
+pub enum RowView<'a> {
+    Borrowed(&'a dyn Row),
+    Shared(RowRef),
+}
+
+impl<'a> RowView<'a> {
+    pub fn borrowed(row: &'a dyn Row) -> Self {
+        Self::Borrowed(row)
+    }
+
+    pub fn shared(row: RowRef) -> Self {
+        Self::Shared(row)
+    }
+
+    pub fn as_row(&self) -> &dyn Row {
+        match self {
+            RowView::Borrowed(row) => *row,
+            RowView::Shared(row) => row.as_ref(),
+        }
+    }
+
+    pub fn into_row_ref(self) -> RowRef {
+        match self {
+            RowView::Borrowed(row) => GenericRow::from_row(row).into_row_ref(),
+            RowView::Shared(row) => row,
+        }
+    }
+}
+
+pub trait Row: Debug + Display {
     fn len(&self) -> usize;
 
     fn is_empty(&self) -> bool {
@@ -59,6 +88,10 @@ impl GenericRow {
         }
     }
 
+    pub fn from_row(row: &dyn Row) -> Self {
+        Self::new((0..row.len()).map(|index| row.get(index).clone()).collect())
+    }
+
     pub fn values(&self) -> &[Value] {
         &self.values
     }
@@ -104,5 +137,25 @@ impl Display for GenericRow {
             write!(f, "{value}")?;
         }
         write!(f, "]")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::JoinedRow;
+
+    #[test]
+    fn materialize_borrowed_joined_row() {
+        let left = GenericRow::new(vec![Value::int(1), Value::string("left")]);
+        let right = GenericRow::new(vec![Value::boolean(true)]);
+        let joined = JoinedRow::new(&left, &right);
+
+        let row_ref = RowView::borrowed(&joined).into_row_ref();
+
+        assert_eq!(row_ref.len(), 3);
+        assert_eq!(row_ref.get_int(0), 1);
+        assert_eq!(row_ref.get_string(1), "left");
+        assert!(row_ref.get_boolean(2));
     }
 }

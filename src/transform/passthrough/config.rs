@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::{InputSchema, TransformConfig, TransformOuter, TransformProvider};
-use crate::core::{RowRef, Schema};
+use crate::core::{RowView, Schema};
 use crate::error::{Error, Result};
 use crate::transform::{Collector, Transform};
 
@@ -46,7 +46,7 @@ impl TransformProvider for PassthroughTransformProvider {
 pub struct PassthroughTransform;
 
 impl Transform for PassthroughTransform {
-    fn process(&mut self, row: RowRef, collector: &mut dyn Collector) -> Result<()> {
+    fn process(&mut self, row: RowView<'_>, collector: &mut dyn Collector) -> Result<()> {
         collector.collect(None, row)
     }
 }

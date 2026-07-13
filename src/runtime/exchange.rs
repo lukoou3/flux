@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crossbeam_channel::Sender;
 
-use crate::core::RowRef;
+use crate::core::{RowRef, RowView};
 use crate::error::{Error, Result};
 use crate::runtime::EdgeExchange;
 
@@ -24,11 +24,13 @@ impl ExchangeSet {
         self.exchanges.entry(output).or_default().push(exchange);
     }
 
-    pub(crate) fn emit(&mut self, output: Option<&str>, row: RowRef) -> Result<()> {
+    pub(crate) fn emit(&mut self, output: Option<&str>, row: RowView<'_>) -> Result<()> {
         let key = output.map(ToString::to_string);
         let Some(exchanges) = self.exchanges.get_mut(&key) else {
             return Ok(());
         };
+
+        let row = row.into_row_ref();
         for exchange in exchanges {
             exchange.emit(row.clone())?;
         }

@@ -78,7 +78,7 @@ pub fn run_simple(graph: &Graph) -> Result<()> {
             sink.open()?;
             while let Some(row) = source.poll_next()? {
                 let mut collector = SingleRowCollector::default();
-                transform.process(row, &mut collector)?;
+                transform.process(crate::core::RowView::shared(row), &mut collector)?;
                 if let Some(row) = collector.row {
                     sink.invoke(row.as_ref())?;
                 }
@@ -101,11 +101,11 @@ struct SingleRowCollector {
 }
 
 impl Collector for SingleRowCollector {
-    fn collect(&mut self, output: Option<&str>, row: crate::core::RowRef) -> Result<()> {
+    fn collect(&mut self, output: Option<&str>, row: crate::core::RowView<'_>) -> Result<()> {
         if output.is_some() {
             return Err(Error::message("simple runner only supports default transform output"));
         }
-        if self.row.replace(row).is_some() {
+        if self.row.replace(row.into_row_ref()).is_some() {
             return Err(Error::message("simple runner only supports one output row per input row"));
         }
         Ok(())

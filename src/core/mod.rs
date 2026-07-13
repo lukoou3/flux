@@ -3,6 +3,7 @@
 pub mod data;
 pub mod expr;
 pub mod logical_plan;
+pub mod physical_expr;
 pub mod schema;
 pub mod tree_node;
 
