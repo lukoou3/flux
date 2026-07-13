@@ -7,7 +7,10 @@ use crate::connector::{Sink, Source};
 use crate::core::RowRef;
 use crate::error::{Error, Result};
 use crate::runtime::{Chain, ChainGraph, ChainId, Graph, NodeKind};
-use crate::transform::Transform;
+use crate::transform::{Collector, Transform};
+
+type OutputKey = Option<String>;
+type OutputSenders = BTreeMap<OutputKey, Vec<Sender<Message>>>;
 
 #[derive(Clone)]
 enum Message {
@@ -105,7 +108,7 @@ fn spawn_chain(
     chain_id: ChainId,
     mut operators: Vec<RuntimeOperator>,
     input: Option<Receiver<Message>>,
-    outputs: Vec<Sender<Message>>,
+    outputs: OutputSenders,
 ) -> JoinHandle<Result<()>> {
     std::thread::Builder::new()
         .name(chain_id.to_string())
@@ -113,11 +116,7 @@ fn spawn_chain(
         .expect("failed to spawn chain task")
 }
 
-fn run_chain_task(
-    operators: &mut [RuntimeOperator],
-    input: Option<Receiver<Message>>,
-    outputs: Vec<Sender<Message>>,
-) -> Result<()> {
+fn run_chain_task(operators: &mut [RuntimeOperator], input: Option<Receiver<Message>>, outputs: OutputSenders) -> Result<()> {
     open_operators(operators)?;
     let result = match input {
         Some(receiver) => run_input_chain(operators, receiver, &outputs),
@@ -127,7 +126,7 @@ fn run_chain_task(
     result.and(close_result)
 }
 
-fn run_source_chain(operators: &mut [RuntimeOperator], outputs: &[Sender<Message>]) -> Result<()> {
+fn run_source_chain(operators: &mut [RuntimeOperator], outputs: &OutputSenders) -> Result<()> {
     let Some(RuntimeOperator::Source(_)) = operators.first() else {
         return Err(Error::message("source chain must start with a source operator"));
     };
@@ -141,20 +140,16 @@ fn run_source_chain(operators: &mut [RuntimeOperator], outputs: &[Sender<Message
             send_end(outputs)?;
             break;
         };
-        if let Some(row) = process_operators(&mut operators[1..], row)? {
-            send_row(outputs, row)?;
-        }
+        process_operators(&mut operators[1..], row, outputs)?;
     }
     Ok(())
 }
 
-fn run_input_chain(operators: &mut [RuntimeOperator], receiver: Receiver<Message>, outputs: &[Sender<Message>]) -> Result<()> {
+fn run_input_chain(operators: &mut [RuntimeOperator], receiver: Receiver<Message>, outputs: &OutputSenders) -> Result<()> {
     for message in receiver {
         match message {
             Message::Data(row) => {
-                if let Some(row) = process_operators(operators, row)? {
-                    send_row(outputs, row)?;
-                }
+                process_operators(operators, row, outputs)?;
             }
             Message::End => {
                 send_end(outputs)?;
@@ -165,22 +160,19 @@ fn run_input_chain(operators: &mut [RuntimeOperator], receiver: Receiver<Message
     Ok(())
 }
 
-fn process_operators(operators: &mut [RuntimeOperator], mut row: RowRef) -> Result<Option<RowRef>> {
-    for operator in operators {
-        match operator {
-            RuntimeOperator::Source(_) => {
-                return Err(Error::message("source operator is only supported at the start of a source chain"));
-            }
-            RuntimeOperator::Transform(transform) => {
-                row = transform.process(row)?;
-            }
-            RuntimeOperator::Sink(sink) => {
-                sink.invoke(row.as_ref())?;
-                return Ok(None);
-            }
+fn process_operators(operators: &mut [RuntimeOperator], row: RowRef, outputs: &OutputSenders) -> Result<()> {
+    let Some((operator, rest)) = operators.split_first_mut() else {
+        return send_row(outputs, None, row);
+    };
+
+    match operator {
+        RuntimeOperator::Source(_) => Err(Error::message("source operator is only supported at the start of a source chain")),
+        RuntimeOperator::Transform(transform) => {
+            let mut collector = ChainCollector { rest, outputs };
+            transform.process(row, &mut collector)
         }
+        RuntimeOperator::Sink(sink) => sink.invoke(row.as_ref()),
     }
-    Ok(Some(row))
 }
 
 fn open_operators(operators: &mut [RuntimeOperator]) -> Result<()> {
@@ -205,8 +197,12 @@ fn close_operators(operators: &mut [RuntimeOperator]) -> Result<()> {
     Ok(())
 }
 
-fn send_row(outputs: &[Sender<Message>], row: RowRef) -> Result<()> {
-    for sender in outputs {
+fn send_row(outputs: &OutputSenders, output: Option<&str>, row: RowRef) -> Result<()> {
+    let key = output.map(ToString::to_string);
+    let Some(senders) = outputs.get(&key) else {
+        return Ok(());
+    };
+    for sender in senders {
         sender
             .send(Message::Data(row.clone()))
             .map_err(|err| Error::message(format!("failed to send row to downstream chain: {err}")))?;
@@ -214,13 +210,34 @@ fn send_row(outputs: &[Sender<Message>], row: RowRef) -> Result<()> {
     Ok(())
 }
 
-fn send_end(outputs: &[Sender<Message>]) -> Result<()> {
-    for sender in outputs {
-        sender
-            .send(Message::End)
-            .map_err(|err| Error::message(format!("failed to send end to downstream chain: {err}")))?;
+fn send_end(outputs: &OutputSenders) -> Result<()> {
+    for senders in outputs.values() {
+        for sender in senders {
+            sender
+                .send(Message::End)
+                .map_err(|err| Error::message(format!("failed to send end to downstream chain: {err}")))?;
+        }
     }
     Ok(())
+}
+
+struct ChainCollector<'a> {
+    rest: &'a mut [RuntimeOperator],
+    outputs: &'a OutputSenders,
+}
+
+impl Collector for ChainCollector<'_> {
+    fn collect(&mut self, output: Option<&str>, row: RowRef) -> Result<()> {
+        if output.is_some() {
+            if !self.rest.is_empty() {
+                return Err(Error::message(
+                    "named transform output cannot continue inside the current linear chain yet",
+                ));
+            }
+            return send_row(self.outputs, output, row);
+        }
+        process_operators(self.rest, row, self.outputs)
+    }
 }
 
 fn join_chain(handle: JoinHandle<Result<()>>) -> Result<()> {
@@ -232,13 +249,13 @@ fn join_chain(handle: JoinHandle<Result<()>>) -> Result<()> {
 
 struct RuntimeChannels {
     inputs: BTreeMap<ChainId, Receiver<Message>>,
-    outputs: BTreeMap<ChainId, Vec<Sender<Message>>>,
+    outputs: BTreeMap<ChainId, OutputSenders>,
 }
 
 impl RuntimeChannels {
     fn new(chain_graph: &ChainGraph) -> Result<Self> {
         let mut inputs = BTreeMap::new();
-        let mut outputs: BTreeMap<ChainId, Vec<Sender<Message>>> = BTreeMap::new();
+        let mut outputs: BTreeMap<ChainId, OutputSenders> = BTreeMap::new();
         for edge in &chain_graph.edges {
             let (sender, receiver) = unbounded();
             if inputs.insert(edge.to, receiver).is_some() {
@@ -247,7 +264,12 @@ impl RuntimeChannels {
                     edge.to
                 )));
             }
-            outputs.entry(edge.from).or_default().push(sender);
+            outputs
+                .entry(edge.from)
+                .or_default()
+                .entry(edge.stream.output().map(ToString::to_string))
+                .or_default()
+                .push(sender);
         }
         Ok(Self { inputs, outputs })
     }
@@ -256,7 +278,7 @@ impl RuntimeChannels {
         Ok(self.inputs.get(&chain_id).cloned())
     }
 
-    fn outputs_for(&self, chain_id: ChainId) -> Vec<Sender<Message>> {
+    fn outputs_for(&self, chain_id: ChainId) -> OutputSenders {
         self.outputs.get(&chain_id).cloned().unwrap_or_default()
     }
 }

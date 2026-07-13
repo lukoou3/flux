@@ -1,5 +1,6 @@
 use crate::error::{Error, Result};
 use crate::runtime::{Graph, NodeKind};
+use crate::transform::Collector;
 
 pub fn run_simple(graph: &Graph) -> Result<()> {
     if graph.active_sinks.len() != 1 {
@@ -76,8 +77,11 @@ pub fn run_simple(graph: &Graph) -> Result<()> {
             transform.open()?;
             sink.open()?;
             while let Some(row) = source.poll_next()? {
-                let row = transform.process(row)?;
-                sink.invoke(row.as_ref())?;
+                let mut collector = SingleRowCollector::default();
+                transform.process(row, &mut collector)?;
+                if let Some(row) = collector.row {
+                    sink.invoke(row.as_ref())?;
+                }
             }
             sink.close()?;
             transform.close()?;
@@ -89,4 +93,21 @@ pub fn run_simple(graph: &Graph) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[derive(Default)]
+struct SingleRowCollector {
+    row: Option<crate::core::RowRef>,
+}
+
+impl Collector for SingleRowCollector {
+    fn collect(&mut self, output: Option<&str>, row: crate::core::RowRef) -> Result<()> {
+        if output.is_some() {
+            return Err(Error::message("simple runner only supports default transform output"));
+        }
+        if self.row.replace(row).is_some() {
+            return Err(Error::message("simple runner only supports one output row per input row"));
+        }
+        Ok(())
+    }
 }

@@ -16,9 +16,13 @@ pub trait Transform: Send {
         Ok(())
     }
 
-    fn process(&mut self, row: RowRef) -> Result<RowRef>;
+    fn process(&mut self, row: RowRef, collector: &mut dyn Collector) -> Result<()>;
 
     fn close(&mut self) -> Result<()> {
         Ok(())
     }
+}
+
+pub trait Collector {
+    fn collect(&mut self, output: Option<&str>, row: RowRef) -> Result<()>;
 }
