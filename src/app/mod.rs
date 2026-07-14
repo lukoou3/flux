@@ -3,12 +3,21 @@ use std::path::PathBuf;
 use crate::config;
 use crate::core::parse_schema;
 use crate::error::{Error, Result};
+use crate::logging::setup_logging;
 use crate::runtime::{ChainGraph, Graph, run_chained};
 
 pub fn run() -> Result<()> {
     let config_path = config_path_from_args().unwrap_or_else(|| PathBuf::from("config/simple_passthrough.yaml"));
     let app_config = config::load_from_path(&config_path)?;
+    let _logging_guard = setup_logging(&app_config.logging, &app_config.application.name)?;
     let graph = Graph::from_config(&app_config)?;
+    tracing::info!(
+        config = %config_path.display(),
+        application = %app_config.application.name,
+        parallelism = app_config.application.parallelism,
+        channel_capacity = app_config.application.channel_capacity,
+        "loaded config"
+    );
     println!(
         "loaded config: application={}, parallelism={}, channel_capacity={}, sources={}, lookups={}, transforms={}, sinks={}, active_sinks={}",
         app_config.application.name,

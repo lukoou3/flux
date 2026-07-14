@@ -45,7 +45,7 @@ pub fn run_simple(graph: &Graph) -> Result<()> {
             sink.open()?;
             while let Some(row) = source.poll_next()? {
                 if let Err(err) = sink.invoke(row.as_ref()) {
-                    eprintln!("simple runner skipped one record after sink error: {err}");
+                    tracing::warn!(error = %err, "simple runner skipped one record after sink error");
                 }
             }
             sink.close()?;
@@ -81,13 +81,13 @@ pub fn run_simple(graph: &Graph) -> Result<()> {
             while let Some(row) = source.poll_next()? {
                 let mut collector = SingleRowCollector::default();
                 if let Err(err) = transform.process(crate::core::RowView::shared(row), &mut collector) {
-                    eprintln!("simple runner skipped one record after transform error: {err}");
+                    tracing::warn!(error = %err, "simple runner skipped one record after transform error");
                     continue;
                 }
                 if let Some(row) = collector.row
                     && let Err(err) = sink.invoke(row.as_ref())
                 {
-                    eprintln!("simple runner skipped one record after sink error: {err}");
+                    tracing::warn!(error = %err, "simple runner skipped one record after sink error");
                 }
             }
             sink.close()?;

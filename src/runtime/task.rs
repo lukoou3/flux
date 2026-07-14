@@ -54,7 +54,7 @@ fn run_source_chain(chain_name: &str, operators: &mut [RuntimeOperator], mut exc
             break;
         };
         if let Err(err) = process_operators(&mut operators[1..], RowView::shared(row), &mut exchanges) {
-            eprintln!("chain '{chain_name}' skipped one record after processing error: {err}");
+            tracing::warn!(chain = chain_name, error = %err, "skipped one record after processing error");
         }
     }
     Ok(())
@@ -77,7 +77,7 @@ fn run_input_chain(
         match operation.recv(&receivers[index]) {
             Ok(StreamRecord::Data(row)) => {
                 if let Err(err) = process_operators(operators, RowView::shared(row), &mut exchanges) {
-                    eprintln!("chain '{chain_name}' skipped one record after processing error: {err}");
+                    tracing::warn!(chain = chain_name, error = %err, "skipped one record after processing error");
                 }
             }
             Ok(StreamRecord::End) => {

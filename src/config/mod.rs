@@ -6,12 +6,13 @@ mod transform;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::core::parse_schema;
 use crate::error::{Error, Result};
+use crate::utils::size::StorageSize;
 
 pub use format::*;
 pub use lookup::*;
@@ -23,6 +24,8 @@ pub use transform::*;
 pub struct AppConfig {
     #[serde(default)]
     pub application: ApplicationConfig,
+    #[serde(default)]
+    pub logging: LoggingConfig,
     #[serde(default)]
     pub sources: BTreeMap<String, SourceOuter>,
     #[serde(default)]
@@ -45,6 +48,26 @@ pub struct ApplicationConfig {
     pub channel_capacity: usize,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LoggingConfig {
+    #[serde(default = "default_logging_level")]
+    pub level: String,
+    #[serde(default = "default_logging_console_enabled")]
+    pub console_enabled: bool,
+    #[serde(default = "default_logging_file")]
+    pub file: PathBuf,
+    #[serde(default)]
+    pub rotation: LoggingRotationConfig,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LoggingRotationConfig {
+    #[serde(default = "default_logging_rotation_file_size")]
+    pub file_size: StorageSize,
+    #[serde(default = "default_logging_rotation_backup_count")]
+    pub backup_count: usize,
+}
+
 impl Default for ApplicationConfig {
     fn default() -> Self {
         Self {
@@ -55,9 +78,30 @@ impl Default for ApplicationConfig {
     }
 }
 
+impl Default for LoggingConfig {
+    fn default() -> Self {
+        Self {
+            level: default_logging_level(),
+            console_enabled: default_logging_console_enabled(),
+            file: default_logging_file(),
+            rotation: LoggingRotationConfig::default(),
+        }
+    }
+}
+
+impl Default for LoggingRotationConfig {
+    fn default() -> Self {
+        Self {
+            file_size: default_logging_rotation_file_size(),
+            backup_count: default_logging_rotation_backup_count(),
+        }
+    }
+}
+
 impl AppConfig {
     pub fn validate(&self) -> Result<()> {
         self.application.validate()?;
+        self.logging.validate()?;
         self.validate_unique_names()?;
 
         for (name, source) in &self.sources {
@@ -157,6 +201,28 @@ impl ApplicationConfig {
     }
 }
 
+impl LoggingConfig {
+    fn validate(&self) -> Result<()> {
+        validate_logging_level(&self.level)?;
+        if self.file.as_os_str().is_empty() {
+            return Err(Error::message("logging.file must not be empty"));
+        }
+        self.rotation.validate()
+    }
+}
+
+impl LoggingRotationConfig {
+    fn validate(&self) -> Result<()> {
+        if self.file_size.as_bytes() == 0 {
+            return Err(Error::message("logging.rotation.file_size must be greater than 0"));
+        }
+        if self.backup_count == 0 {
+            return Err(Error::message("logging.rotation.backup_count must be greater than 0"));
+        }
+        Ok(())
+    }
+}
+
 fn default_application_name() -> String {
     "flux".to_string()
 }
@@ -167,6 +233,26 @@ fn default_application_parallelism() -> usize {
 
 fn default_channel_capacity() -> usize {
     1024
+}
+
+fn default_logging_level() -> String {
+    "info".to_string()
+}
+
+fn default_logging_console_enabled() -> bool {
+    true
+}
+
+fn default_logging_file() -> PathBuf {
+    PathBuf::from("./logs/flux.log")
+}
+
+fn default_logging_rotation_file_size() -> StorageSize {
+    StorageSize::mb(100)
+}
+
+fn default_logging_rotation_backup_count() -> usize {
+    5
 }
 
 pub fn load_from_path(path: impl AsRef<Path>) -> Result<AppConfig> {
@@ -180,6 +266,15 @@ fn parse_schema_with_context(kind: &str, name: &str, schema: &str) -> Result<()>
     parse_schema(schema)
         .map(|_| ())
         .map_err(|err| Error::message(format!("invalid {kind} '{name}' schema '{schema}': {err}")))
+}
+
+fn validate_logging_level(level: &str) -> Result<()> {
+    match level.trim().to_ascii_lowercase().as_str() {
+        "trace" | "debug" | "info" | "warn" | "error" | "off" => Ok(()),
+        _ => Err(Error::message(format!(
+            "logging.level must be one of trace, debug, info, warn, error, off; got '{level}'"
+        ))),
+    }
 }
 
 #[cfg(test)]
@@ -322,6 +417,11 @@ active_sinks: [print_sink]
         assert_eq!(config.application.name, "flux");
         assert_eq!(config.application.parallelism, 1);
         assert_eq!(config.application.channel_capacity, 1024);
+        assert_eq!(config.logging.level, "info");
+        assert!(config.logging.console_enabled);
+        assert_eq!(config.logging.file, PathBuf::from("./logs/flux.log"));
+        assert_eq!(config.logging.rotation.file_size, StorageSize::mb(100));
+        assert_eq!(config.logging.rotation.backup_count, 5);
         config.validate().unwrap();
     }
 
@@ -356,5 +456,34 @@ application:
 "#,
         );
         assert!(empty_name.validate().is_err());
+    }
+
+    #[test]
+    fn reject_invalid_logging_values() {
+        let invalid_level = parse_config(
+            r#"
+logging:
+  level: verbose
+"#,
+        );
+        assert!(invalid_level.validate().is_err());
+
+        let invalid_file_size = serde_yaml::from_str::<AppConfig>(
+            r#"
+logging:
+  rotation:
+    file_size: 10XB
+"#,
+        );
+        assert!(invalid_file_size.is_err());
+
+        let zero_backup_count = parse_config(
+            r#"
+logging:
+  rotation:
+    backup_count: 0
+"#,
+        );
+        assert!(zero_backup_count.validate().is_err());
     }
 }
