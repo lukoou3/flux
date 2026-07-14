@@ -3,6 +3,7 @@
 use crate::core::RowView;
 use crate::error::Result;
 
+pub(crate) mod operator;
 pub mod passthrough;
 pub mod query;
 pub mod router;
