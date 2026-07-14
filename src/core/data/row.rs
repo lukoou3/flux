@@ -2,6 +2,7 @@ use std::fmt::{Debug, Display, Formatter};
 use std::sync::Arc;
 
 use crate::core::data::Value;
+use crate::error::{Error, Result};
 
 pub type RowRef = Arc<dyn Row + Send + Sync>;
 
@@ -47,28 +48,36 @@ pub trait Row: Debug + Display {
 
     fn get(&self, index: usize) -> &Value;
 
-    fn get_int(&self, index: usize) -> i32 {
-        self.get(index).get_int()
+    fn get_value(&self, index: usize) -> Result<&Value> {
+        if index >= self.len() {
+            Err(Error::message(format!("row index {index} out of length {}", self.len())))
+        } else {
+            Ok(self.get(index))
+        }
     }
 
-    fn get_long(&self, index: usize) -> i64 {
-        self.get(index).get_long()
+    fn get_int(&self, index: usize) -> Result<i32> {
+        self.get_value(index)?.get_int()
     }
 
-    fn get_float(&self, index: usize) -> f32 {
-        self.get(index).get_float()
+    fn get_long(&self, index: usize) -> Result<i64> {
+        self.get_value(index)?.get_long()
     }
 
-    fn get_double(&self, index: usize) -> f64 {
-        self.get(index).get_double()
+    fn get_float(&self, index: usize) -> Result<f32> {
+        self.get_value(index)?.get_float()
     }
 
-    fn get_boolean(&self, index: usize) -> bool {
-        self.get(index).get_boolean()
+    fn get_double(&self, index: usize) -> Result<f64> {
+        self.get_value(index)?.get_double()
     }
 
-    fn get_string(&self, index: usize) -> &str {
-        self.get(index).get_string()
+    fn get_boolean(&self, index: usize) -> Result<bool> {
+        self.get_value(index)?.get_boolean()
+    }
+
+    fn get_string(&self, index: usize) -> Result<&str> {
+        self.get_value(index)?.get_string()
     }
 }
 
@@ -154,8 +163,8 @@ mod tests {
         let row_ref = RowView::borrowed(&joined).into_row_ref();
 
         assert_eq!(row_ref.len(), 3);
-        assert_eq!(row_ref.get_int(0), 1);
-        assert_eq!(row_ref.get_string(1), "left");
-        assert!(row_ref.get_boolean(2));
+        assert_eq!(row_ref.get_int(0).unwrap(), 1);
+        assert_eq!(row_ref.get_string(1).unwrap(), "left");
+        assert!(row_ref.get_boolean(2).unwrap());
     }
 }

@@ -4,6 +4,8 @@ use std::hash::{Hash, Hasher};
 
 use arcstr::ArcStr;
 
+use crate::error::{Error, Result};
+
 #[derive(Clone, Debug)]
 pub enum Value {
     Null,
@@ -98,28 +100,33 @@ impl Value {
         }
     }
 
-    pub fn get_int(&self) -> i32 {
-        self.as_int().unwrap_or_else(|| panic!("{self:?} is not an int"))
+    pub fn get_int(&self) -> Result<i32> {
+        self.as_int().ok_or_else(|| Error::message(format!("{self:?} is not an int")))
     }
 
-    pub fn get_long(&self) -> i64 {
-        self.as_long().unwrap_or_else(|| panic!("{self:?} is not a long"))
+    pub fn get_long(&self) -> Result<i64> {
+        self.as_long()
+            .ok_or_else(|| Error::message(format!("{self:?} is not a long")))
     }
 
-    pub fn get_float(&self) -> f32 {
-        self.as_float().unwrap_or_else(|| panic!("{self:?} is not a float"))
+    pub fn get_float(&self) -> Result<f32> {
+        self.as_float()
+            .ok_or_else(|| Error::message(format!("{self:?} is not a float")))
     }
 
-    pub fn get_double(&self) -> f64 {
-        self.as_double().unwrap_or_else(|| panic!("{self:?} is not a double"))
+    pub fn get_double(&self) -> Result<f64> {
+        self.as_double()
+            .ok_or_else(|| Error::message(format!("{self:?} is not a double")))
     }
 
-    pub fn get_boolean(&self) -> bool {
-        self.as_boolean().unwrap_or_else(|| panic!("{self:?} is not a boolean"))
+    pub fn get_boolean(&self) -> Result<bool> {
+        self.as_boolean()
+            .ok_or_else(|| Error::message(format!("{self:?} is not a boolean")))
     }
 
-    pub fn get_string(&self) -> &str {
-        self.as_string().unwrap_or_else(|| panic!("{self:?} is not a string"))
+    pub fn get_string(&self) -> Result<&str> {
+        self.as_string()
+            .ok_or_else(|| Error::message(format!("{self:?} is not a string")))
     }
 }
 

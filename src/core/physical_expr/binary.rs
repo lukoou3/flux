@@ -245,7 +245,7 @@ fn eval_comparison(left: Value, op: Operator, right: Value) -> Result<Value> {
                 Operator::LtEq => ordering != Ordering::Greater,
                 Operator::Gt => ordering == Ordering::Greater,
                 Operator::GtEq => ordering != Ordering::Less,
-                _ => unreachable!(),
+                _ => return Err(Error::message(format!("unsupported ordering comparison operator {op:?}"))),
             }
         }
         _ => {
@@ -284,18 +284,18 @@ where
 
 fn eval_bitwise(left: Value, op: Operator, right: Value) -> Result<Value> {
     match (left, right) {
-        (Value::Int(left), Value::Int(right)) => Ok(Value::Int(match op {
-            Operator::BitAnd => left & right,
-            Operator::BitOr => left | right,
-            Operator::BitXor => left ^ right,
-            _ => unreachable!(),
-        })),
-        (Value::Long(left), Value::Long(right)) => Ok(Value::Long(match op {
-            Operator::BitAnd => left & right,
-            Operator::BitOr => left | right,
-            Operator::BitXor => left ^ right,
-            _ => unreachable!(),
-        })),
+        (Value::Int(left), Value::Int(right)) => match op {
+            Operator::BitAnd => Ok(Value::Int(left & right)),
+            Operator::BitOr => Ok(Value::Int(left | right)),
+            Operator::BitXor => Ok(Value::Int(left ^ right)),
+            _ => Err(Error::message(format!("unsupported bitwise operator {op:?}"))),
+        },
+        (Value::Long(left), Value::Long(right)) => match op {
+            Operator::BitAnd => Ok(Value::Long(left & right)),
+            Operator::BitOr => Ok(Value::Long(left | right)),
+            Operator::BitXor => Ok(Value::Long(left ^ right)),
+            _ => Err(Error::message(format!("unsupported bitwise operator {op:?}"))),
+        },
         (left, right) => Err(Error::message(format!(
             "operator {op:?} expects same integral operands, got {left:?} and {right:?}"
         ))),
@@ -311,18 +311,18 @@ fn eval_shift(left: Value, op: Operator, right: Value) -> Result<Value> {
     }
 
     match left {
-        Value::Int(value) => Ok(Value::Int(match op {
-            Operator::BitShiftLeft => value << shift,
-            Operator::BitShiftRight => value >> shift,
-            Operator::BitShiftRightUnsigned => ((value as u32) >> shift) as i32,
-            _ => unreachable!(),
-        })),
-        Value::Long(value) => Ok(Value::Long(match op {
-            Operator::BitShiftLeft => value << shift,
-            Operator::BitShiftRight => value >> shift,
-            Operator::BitShiftRightUnsigned => ((value as u64) >> shift) as i64,
-            _ => unreachable!(),
-        })),
+        Value::Int(value) => match op {
+            Operator::BitShiftLeft => Ok(Value::Int(value << shift)),
+            Operator::BitShiftRight => Ok(Value::Int(value >> shift)),
+            Operator::BitShiftRightUnsigned => Ok(Value::Int(((value as u32) >> shift) as i32)),
+            _ => Err(Error::message(format!("unsupported shift operator {op:?}"))),
+        },
+        Value::Long(value) => match op {
+            Operator::BitShiftLeft => Ok(Value::Long(value << shift)),
+            Operator::BitShiftRight => Ok(Value::Long(value >> shift)),
+            Operator::BitShiftRightUnsigned => Ok(Value::Long(((value as u64) >> shift) as i64)),
+            _ => Err(Error::message(format!("unsupported shift operator {op:?}"))),
+        },
         left => Err(Error::message(format!(
             "shift operator {op:?} expects int or long left operand, got {left:?}"
         ))),

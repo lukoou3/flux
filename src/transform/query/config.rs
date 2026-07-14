@@ -26,7 +26,11 @@ impl TransformConfig for QueryTransformConfig {
                 "query transform '{name}' currently expects exactly one input schema"
             )));
         }
-        let input_schema = input_schemas.into_iter().next().unwrap().schema;
+        let input_schema = input_schemas
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::message(format!("query transform '{name}' is missing input schema")))?
+            .schema;
         let plan = QueryPlan::compile(&self.sql, &input_schema)?;
         Ok(Box::new(QueryTransformProvider {
             name: name.to_string(),

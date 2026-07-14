@@ -98,7 +98,7 @@ impl AnalyzerRule for ResolveAliases {
         plan.transform_up(|plan| match plan {
             LogicalPlan::Project(Project { project_list, child }) if child.resolved() && has_unresolved_alias(&project_list) => {
                 Ok(Transformed::yes(LogicalPlan::Project(Project {
-                    project_list: assign_aliases(project_list),
+                    project_list: assign_aliases(project_list)?,
                     child,
                 })))
             }
@@ -109,14 +109,17 @@ impl AnalyzerRule for ResolveAliases {
             }) if child.resolved() && has_unresolved_alias(&aggregate_exprs) => {
                 Ok(Transformed::yes(LogicalPlan::Aggregate(Aggregate {
                     grouping_exprs,
-                    aggregate_exprs: assign_aliases(aggregate_exprs),
+                    aggregate_exprs: assign_aliases(aggregate_exprs)?,
                     child,
                 })))
             }
             LogicalPlan::Expression(Expression { expr, child })
                 if child.resolved() && matches!(expr, Expr::UnresolvedAlias(_)) =>
             {
-                let expr = assign_aliases(vec![expr]).into_iter().next().expect("expression alias");
+                let mut exprs = assign_aliases(vec![expr])?;
+                let Some(expr) = exprs.pop() else {
+                    return Err(Error::message("expression alias assignment produced no expression"));
+                };
                 Ok(Transformed::yes(LogicalPlan::Expression(Expression { expr, child })))
             }
             plan => Ok(Transformed::no(plan)),
@@ -277,7 +280,7 @@ fn has_unresolved_alias(exprs: &[Expr]) -> bool {
     exprs.iter().any(|expr| matches!(expr, Expr::UnresolvedAlias(_)))
 }
 
-fn assign_aliases(exprs: Vec<Expr>) -> Vec<Expr> {
+fn assign_aliases(exprs: Vec<Expr>) -> Result<Vec<Expr>> {
     exprs
         .into_iter()
         .map(|expr| {
@@ -295,8 +298,7 @@ fn assign_aliases(exprs: Vec<Expr>) -> Vec<Expr> {
                 };
                 Ok(Transformed::no(expr))
             })
-            .expect("alias assignment should not fail")
-            .data
+            .map(|transformed| transformed.data)
         })
         .collect()
 }

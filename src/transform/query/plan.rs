@@ -103,9 +103,9 @@ mod tests {
         transform.process(RowView::borrowed(&input), &mut collector).unwrap();
 
         let output = collector.row.unwrap();
-        assert_eq!(output.get_int(0), 1);
-        assert_eq!(output.get_string(1), "alice");
-        assert_eq!(output.get_int(2), 21);
+        assert_eq!(output.get_int(0).unwrap(), 1);
+        assert_eq!(output.get_string(1).unwrap(), "alice");
+        assert_eq!(output.get_int(2).unwrap(), 21);
     }
 
     #[test]

@@ -94,9 +94,9 @@ mod tests {
         let schema = parse_schema("id int, name string, active boolean").unwrap();
         let mut decoder = CsvDecoder::new(schema);
         let row = decoder.decode(b"1,Alice,true").unwrap();
-        assert_eq!(row.get_int(0), 1);
-        assert_eq!(row.get_string(1), "Alice");
-        assert!(row.get_boolean(2));
+        assert_eq!(row.get_int(0).unwrap(), 1);
+        assert_eq!(row.get_string(1).unwrap(), "Alice");
+        assert!(row.get_boolean(2).unwrap());
     }
 
     #[test]
@@ -104,6 +104,6 @@ mod tests {
         let schema = parse_schema("id int, name string").unwrap();
         let mut decoder = CsvDecoder::new(schema);
         let row = decoder.decode(br#"1,"Alice, Bob""#).unwrap();
-        assert_eq!(row.get_string(1), "Alice, Bob");
+        assert_eq!(row.get_string(1).unwrap(), "Alice, Bob");
     }
 }

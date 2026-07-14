@@ -29,16 +29,16 @@ impl ChainTask {
     pub(crate) fn run(mut self) -> Result<()> {
         open_operators(&mut self.operators)?;
         let result = if self.inputs.is_empty() {
-            run_source_chain(&mut self.operators, &mut self.exchanges)
+            run_source_chain(&self.name, &mut self.operators, &mut self.exchanges)
         } else {
-            run_input_chain(&mut self.operators, self.inputs, &mut self.exchanges)
+            run_input_chain(&self.name, &mut self.operators, self.inputs, &mut self.exchanges)
         };
         let close_result = close_operators(&mut self.operators);
         result.and(close_result)
     }
 }
 
-fn run_source_chain(operators: &mut [RuntimeOperator], exchanges: &mut ExchangeSet) -> Result<()> {
+fn run_source_chain(chain_name: &str, operators: &mut [RuntimeOperator], exchanges: &mut ExchangeSet) -> Result<()> {
     let Some(RuntimeOperator::Source(_)) = operators.first() else {
         return Err(Error::message("source chain must start with a source operator"));
     };
@@ -46,18 +46,21 @@ fn run_source_chain(operators: &mut [RuntimeOperator], exchanges: &mut ExchangeS
     loop {
         let row = match &mut operators[0] {
             RuntimeOperator::Source(source) => source.poll_next()?,
-            _ => unreachable!("checked above"),
+            _ => return Err(Error::message("source chain first operator changed after validation")),
         };
         let Some(row) = row else {
             exchanges.end()?;
             break;
         };
-        process_operators(&mut operators[1..], RowView::shared(row), exchanges)?;
+        if let Err(err) = process_operators(&mut operators[1..], RowView::shared(row), exchanges) {
+            eprintln!("chain '{chain_name}' skipped one record after processing error: {err}");
+        }
     }
     Ok(())
 }
 
 fn run_input_chain(
+    chain_name: &str,
     operators: &mut [RuntimeOperator],
     mut receivers: Vec<Receiver<StreamRecord>>,
     exchanges: &mut ExchangeSet,
@@ -72,7 +75,9 @@ fn run_input_chain(
         let index = operation.index();
         match operation.recv(&receivers[index]) {
             Ok(StreamRecord::Data(row)) => {
-                process_operators(operators, RowView::shared(row), exchanges)?;
+                if let Err(err) = process_operators(operators, RowView::shared(row), exchanges) {
+                    eprintln!("chain '{chain_name}' skipped one record after processing error: {err}");
+                }
             }
             Ok(StreamRecord::End) => {
                 receivers.swap_remove(index);

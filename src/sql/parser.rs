@@ -1,6 +1,6 @@
 use itertools::Itertools;
 use pest::Parser;
-use pest::iterators::Pair;
+use pest::iterators::{Pair, Pairs};
 use pest_derive::Parser;
 use std::sync::Arc;
 
@@ -45,7 +45,7 @@ pub fn parse_query(sql: &str) -> Result<LogicalPlan> {
 fn parse_ast(mut pair: Pair<Rule>) -> Result<Ast> {
     loop {
         match pair.as_rule() {
-            Rule::single_query | Rule::single_expression => pair = pair.into_inner().next().unwrap(),
+            Rule::single_query | Rule::single_expression => pair = only_child(pair, "single SQL root")?,
             Rule::query_primary => return parse_query_primary(pair),
             Rule::named_expression_seq => return parse_named_expression_seq(pair).map(Ast::Projects),
             Rule::table_name_relation => return parse_table_name_relation(pair).map(Ast::Plan),
@@ -70,7 +70,7 @@ fn parse_ast(mut pair: Pair<Rule>) -> Result<Ast> {
             _ => {
                 let mut pairs = pair.into_inner();
                 if pairs.len() == 1 {
-                    pair = pairs.next().unwrap();
+                    pair = pairs.next().ok_or_else(|| Error::message("expected child parser node"))?;
                 } else {
                     return Err(Error::message(format!(
                         "expected single child but found {}: {}",
@@ -95,7 +95,7 @@ fn parse_query_primary(pair: Pair<Rule>) -> Result<Ast> {
                 ast => return Err(Error::message(format!("expected projects, got {ast:?}"))),
             },
             Rule::from_clause => {
-                let relation = item.into_inner().next().unwrap();
+                let relation = only_child(item, "from clause")?;
                 match parse_ast(relation)? {
                     Ast::Plan(plan) => child = plan,
                     ast => return Err(Error::message(format!("expected relation, got {ast:?}"))),
@@ -123,7 +123,7 @@ fn parse_query_primary(pair: Pair<Rule>) -> Result<Ast> {
 
 fn parse_table_name_relation(pair: Pair<Rule>) -> Result<LogicalPlan> {
     let mut pairs = pair.into_inner();
-    let name = parse_identifier(pairs.next().unwrap())?.to_string();
+    let name = parse_identifier(next_pair(&mut pairs, "table name")?)?.to_string();
     let alias = pairs.next().map(parse_identifier).transpose()?.map(ToString::to_string);
     let relation = LogicalPlan::UnresolvedRelation(name);
     Ok(match alias {
@@ -144,7 +144,12 @@ fn parse_named_expression_seq(pair: Pair<Rule>) -> Result<Vec<Expr>> {
             });
         } else {
             let expr = parse_expression(pairs[0].clone())?;
-            let alias = parse_identifier(pairs.last().unwrap().clone())?;
+            let alias = parse_identifier(
+                pairs
+                    .last()
+                    .cloned()
+                    .ok_or_else(|| Error::message("named expression alias is missing"))?,
+            )?;
             expressions.push(expr.alias(alias));
         }
     }
@@ -160,7 +165,12 @@ fn parse_expression(pair: Pair<Rule>) -> Result<Expr> {
 
 fn parse_logical_not_expression(pair: Pair<Rule>) -> Result<Ast> {
     let pairs = pair.into_inner().collect::<Vec<_>>();
-    let expr = parse_expression(pairs.last().unwrap().clone())?;
+    let expr = parse_expression(
+        pairs
+            .last()
+            .cloned()
+            .ok_or_else(|| Error::message("NOT expression is missing child"))?,
+    )?;
     if pairs.len() == 2 {
         Ok(Ast::Expr(expr.not()))
     } else {
@@ -170,7 +180,7 @@ fn parse_logical_not_expression(pair: Pair<Rule>) -> Result<Ast> {
 
 fn parse_logical_chain(pair: Pair<Rule>, op: Operator) -> Result<Ast> {
     let mut pairs = pair.into_inner();
-    let mut expr = parse_expression(pairs.next().unwrap())?;
+    let mut expr = parse_expression(next_pair(&mut pairs, "left expression")?)?;
     for next in pairs {
         expr = expr.binary(op.clone(), parse_expression(next)?);
     }
@@ -179,12 +189,12 @@ fn parse_logical_chain(pair: Pair<Rule>, op: Operator) -> Result<Ast> {
 
 fn parse_predicate_expression(pair: Pair<Rule>) -> Result<Expr> {
     let mut pairs = pair.into_inner();
-    let expr = parse_expression(pairs.next().unwrap())?;
+    let expr = parse_expression(next_pair(&mut pairs, "predicate expression")?)?;
     let Some(predicate) = pairs.next() else {
         return Ok(expr);
     };
 
-    let predicate = predicate.into_inner().next().unwrap();
+    let predicate = only_child(predicate, "predicate")?;
     match predicate.as_rule() {
         Rule::predicate_null => {
             if predicate.into_inner().next().is_some() {
@@ -213,20 +223,20 @@ fn parse_predicate_in(value: Expr, predicate: Pair<Rule>) -> Result<Expr> {
 
 fn parse_comparison_expression(pair: Pair<Rule>) -> Result<Expr> {
     let mut pairs = pair.into_inner();
-    let left = parse_expression(pairs.next().unwrap())?;
+    let left = parse_expression(next_pair(&mut pairs, "left comparison expression")?)?;
     let Some(op_pair) = pairs.next() else {
         return Ok(left);
     };
-    let op = parse_comparison_operator(op_pair.into_inner().next().unwrap())?;
-    let right = parse_expression(pairs.next().unwrap())?;
+    let op = parse_comparison_operator(only_child(op_pair, "comparison operator")?)?;
+    let right = parse_expression(next_pair(&mut pairs, "right comparison expression")?)?;
     Ok(left.binary(op, right))
 }
 
 fn parse_binary_chain(pair: Pair<Rule>) -> Result<Expr> {
     let mut pairs = pair.into_inner();
-    let mut expr = parse_expression(pairs.next().unwrap())?;
+    let mut expr = parse_expression(next_pair(&mut pairs, "left binary expression")?)?;
     while let Some(op_pair) = pairs.next() {
-        let right = parse_expression(pairs.next().unwrap())?;
+        let right = parse_expression(next_pair(&mut pairs, "right binary expression")?)?;
         expr = expr.binary(parse_binary_operator(op_pair)?, right);
     }
     Ok(expr)
@@ -235,11 +245,11 @@ fn parse_binary_chain(pair: Pair<Rule>) -> Result<Expr> {
 fn parse_unary_expression(pair: Pair<Rule>) -> Result<Ast> {
     let mut pairs = pair.into_inner();
     if pairs.len() == 1 {
-        return Ok(Ast::Expr(parse_expression(pairs.next().unwrap())?));
+        return Ok(Ast::Expr(parse_expression(next_pair(&mut pairs, "unary expression")?)?));
     }
 
-    let op = pairs.next().unwrap();
-    let expr = parse_expression(pairs.next().unwrap())?;
+    let op = next_pair(&mut pairs, "unary operator")?;
+    let expr = parse_expression(next_pair(&mut pairs, "unary expression")?)?;
     match op.as_rule() {
         Rule::PLUS => Ok(Ast::Expr(expr)),
         Rule::MINUS => Ok(Ast::Expr(Expr::int_lit(0).binary(Operator::Minus, expr))),
@@ -249,11 +259,11 @@ fn parse_unary_expression(pair: Pair<Rule>) -> Result<Ast> {
 
 fn parse_primary_expression(pair: Pair<Rule>) -> Result<Ast> {
     let mut pairs = pair.into_inner();
-    let mut expr = parse_expression(pairs.next().unwrap())?;
+    let mut expr = parse_expression(next_pair(&mut pairs, "primary expression")?)?;
     for part in pairs {
         match part.as_rule() {
             Rule::dereference_op => {
-                let name = parse_identifier(part.into_inner().next().unwrap())?.to_string();
+                let name = parse_identifier(only_child(part, "dereference operator")?)?.to_string();
                 match expr {
                     Expr::UnresolvedAttribute(mut parts) => {
                         parts.push(name);
@@ -272,24 +282,24 @@ fn parse_primary_expression(pair: Pair<Rule>) -> Result<Ast> {
 
 fn parse_function_call(pair: Pair<Rule>) -> Result<Expr> {
     let mut pairs = pair.into_inner();
-    let name = parse_identifier(pairs.next().unwrap())?.to_string();
-    let args_pair = pairs.next().unwrap();
+    let name = parse_identifier(next_pair(&mut pairs, "function name")?)?.to_string();
+    let args_pair = next_pair(&mut pairs, "function arguments")?;
     let args = args_pair.into_inner().map(parse_expression).collect::<Result<Vec<_>>>()?;
     Ok(Expr::unresolved_function(name, args))
 }
 
 fn parse_cast(pair: Pair<Rule>) -> Result<Expr> {
     let mut pairs = pair.into_inner();
-    let child = parse_expression(pairs.next().unwrap())?;
-    let data_type = parse_identifier(pairs.next().unwrap())?.parse::<DataType>()?;
+    let child = parse_expression(next_pair(&mut pairs, "cast expression")?)?;
+    let data_type = parse_identifier(next_pair(&mut pairs, "cast data type")?)?.parse::<DataType>()?;
     Ok(child.cast(data_type))
 }
 
 fn parse_constant(pair: Pair<Rule>) -> Result<Expr> {
-    let inner = pair.into_inner().next().unwrap();
+    let inner = only_child(pair, "constant")?;
     match inner.as_rule() {
         Rule::NULL => Ok(Expr::null_lit()),
-        Rule::number => parse_number(inner.into_inner().next().unwrap()),
+        Rule::number => parse_number(only_child(inner, "number")?),
         Rule::boolean_value => Ok(Expr::boolean_lit(inner.as_str().eq_ignore_ascii_case("true"))),
         Rule::STRING => parse_string_constant(inner).map(Expr::string_lit),
         _ => Err(Error::message(format!("unsupported constant {:?}", inner.as_rule()))),
@@ -385,6 +395,17 @@ fn parse_column_reference(pair: Pair<Rule>) -> Result<Expr> {
     Ok(Expr::attr(parse_identifier(pair)?))
 }
 
+fn only_child<'i>(pair: Pair<'i, Rule>, context: &str) -> Result<Pair<'i, Rule>> {
+    let mut pairs = pair.into_inner();
+    next_pair(&mut pairs, context)
+}
+
+fn next_pair<'i>(pairs: &mut Pairs<'i, Rule>, context: &str) -> Result<Pair<'i, Rule>> {
+    pairs
+        .next()
+        .ok_or_else(|| Error::message(format!("{context} is missing parser node")))
+}
+
 fn parse_identifier(mut pair: Pair<'_, Rule>) -> Result<&str> {
     loop {
         match pair.as_rule() {
@@ -396,7 +417,7 @@ fn parse_identifier(mut pair: Pair<'_, Rule>) -> Result<&str> {
             _ => {
                 let mut pairs = pair.into_inner();
                 if pairs.len() == 1 {
-                    pair = pairs.next().unwrap();
+                    pair = pairs.next().ok_or_else(|| Error::message("expected identifier child"))?;
                 } else {
                     return Err(Error::message(format!("identifier expected one child, got {}", pairs.len())));
                 }

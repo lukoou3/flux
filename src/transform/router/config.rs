@@ -59,7 +59,11 @@ impl TransformConfig for RouterTransformConfig {
                 "router transform '{name}' currently expects exactly one input schema"
             )));
         }
-        let input_schema = input_schemas.into_iter().next().unwrap().schema;
+        let input_schema = input_schemas
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::message(format!("router transform '{name}' is missing input schema")))?
+            .schema;
         let mut output_schemas = BTreeMap::new();
         for route in &self.routes {
             output_schemas.insert(route.output.clone(), input_schema.clone());

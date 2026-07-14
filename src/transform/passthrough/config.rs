@@ -14,10 +14,15 @@ impl TransformConfig for PassthroughTransformConfig {
         if input_schemas.len() != 1 {
             return Err(Error::message(format!("passthrough transform '{name}' expects exactly one input schema")));
         }
+        let input_schema = input_schemas
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::message(format!("passthrough transform '{name}' is missing input schema")))?
+            .schema;
         Ok(Box::new(PassthroughTransformProvider {
             name: name.to_string(),
             inputs: outer.inputs.clone(),
-            output_schema: input_schemas.into_iter().next().unwrap().schema,
+            output_schema: input_schema,
         }))
     }
 }
