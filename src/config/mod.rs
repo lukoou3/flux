@@ -22,6 +22,8 @@ pub use transform::*;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
+    pub application: ApplicationConfig,
+    #[serde(default)]
     pub sources: BTreeMap<String, SourceOuter>,
     #[serde(default)]
     pub lookups: BTreeMap<String, LookupOuter>,
@@ -33,8 +35,29 @@ pub struct AppConfig {
     pub active_sinks: Vec<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ApplicationConfig {
+    #[serde(default = "default_application_name")]
+    pub name: String,
+    #[serde(default = "default_application_parallelism")]
+    pub parallelism: usize,
+    #[serde(default = "default_channel_capacity")]
+    pub channel_capacity: usize,
+}
+
+impl Default for ApplicationConfig {
+    fn default() -> Self {
+        Self {
+            name: default_application_name(),
+            parallelism: default_application_parallelism(),
+            channel_capacity: default_channel_capacity(),
+        }
+    }
+}
+
 impl AppConfig {
     pub fn validate(&self) -> Result<()> {
+        self.application.validate()?;
         self.validate_unique_names()?;
 
         for (name, source) in &self.sources {
@@ -65,6 +88,9 @@ impl AppConfig {
         for (name, sink) in &self.sinks {
             if sink.inputs.is_empty() {
                 return Err(Error::message(format!("sink '{name}' has no inputs")));
+            }
+            if sink.parallelism == Some(0) {
+                return Err(Error::message(format!("sink '{name}' parallelism must be greater than 0")));
             }
             for input in &sink.inputs {
                 if !self.stream_exists(input) {
@@ -114,6 +140,33 @@ impl AppConfig {
         }
         Ok(())
     }
+}
+
+impl ApplicationConfig {
+    fn validate(&self) -> Result<()> {
+        if self.name.trim().is_empty() {
+            return Err(Error::message("application.name must not be empty"));
+        }
+        if self.parallelism == 0 {
+            return Err(Error::message("application.parallelism must be greater than 0"));
+        }
+        if self.channel_capacity == 0 {
+            return Err(Error::message("application.channel_capacity must be greater than 0"));
+        }
+        Ok(())
+    }
+}
+
+fn default_application_name() -> String {
+    "flux".to_string()
+}
+
+fn default_application_parallelism() -> usize {
+    1
+}
+
+fn default_channel_capacity() -> usize {
+    1024
 }
 
 pub fn load_from_path(path: impl AsRef<Path>) -> Result<AppConfig> {
@@ -191,6 +244,31 @@ active_sinks: [print_sink]
     }
 
     #[test]
+    fn reject_zero_sink_parallelism() {
+        let config = parse_config(
+            r#"
+sources:
+  csv_file_source:
+    type: file
+    schema: "id int"
+    path: data/example.csv
+    format:
+      type: csv
+sinks:
+  print_sink:
+    type: print
+    inputs: [csv_file_source]
+    parallelism: 0
+    format:
+      type: json
+active_sinks: [print_sink]
+"#,
+        );
+
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
     fn allow_sink_multiple_inputs() {
         let config = parse_config(
             r#"
@@ -218,5 +296,65 @@ active_sinks: [print_sink]
         );
 
         config.validate().unwrap();
+    }
+
+    #[test]
+    fn application_defaults() {
+        let config = parse_config(
+            r#"
+sources:
+  csv_file_source:
+    type: file
+    schema: "id int"
+    path: data/example.csv
+    format:
+      type: csv
+sinks:
+  print_sink:
+    type: print
+    inputs: [csv_file_source]
+    format:
+      type: json
+active_sinks: [print_sink]
+"#,
+        );
+
+        assert_eq!(config.application.name, "flux");
+        assert_eq!(config.application.parallelism, 1);
+        assert_eq!(config.application.channel_capacity, 1024);
+        config.validate().unwrap();
+    }
+
+    #[test]
+    fn reject_invalid_application_values() {
+        let zero_parallelism = parse_config(
+            r#"
+application:
+  name: flux
+  parallelism: 0
+  channel_capacity: 1024
+"#,
+        );
+        assert!(zero_parallelism.validate().is_err());
+
+        let zero_channel_capacity = parse_config(
+            r#"
+application:
+  name: flux
+  parallelism: 1
+  channel_capacity: 0
+"#,
+        );
+        assert!(zero_channel_capacity.validate().is_err());
+
+        let empty_name = parse_config(
+            r#"
+application:
+  name: " "
+  parallelism: 1
+  channel_capacity: 1024
+"#,
+        );
+        assert!(empty_name.validate().is_err());
     }
 }

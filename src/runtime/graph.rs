@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::config::{AppConfig, InputSchema};
+use crate::config::{AppConfig, ApplicationConfig, InputSchema};
 use crate::core::Schema;
 use crate::error::{Error, Result};
 
@@ -142,6 +142,7 @@ pub struct GraphEdge {
 
 #[derive(Debug, Default)]
 pub struct Graph {
+    pub application: ApplicationConfig,
     pub nodes: BTreeMap<NodeId, GraphNode>,
     pub edges: Vec<GraphEdge>,
     pub active_sinks: Vec<NodeId>,
@@ -188,7 +189,10 @@ impl<'a> GraphBuilder<'a> {
     fn new(config: &'a AppConfig) -> Self {
         Self {
             config,
-            graph: Graph::default(),
+            graph: Graph {
+                application: config.application.clone(),
+                ..Graph::default()
+            },
             visiting: BTreeSet::new(),
         }
     }
@@ -227,7 +231,7 @@ impl<'a> GraphBuilder<'a> {
         let provider = sink.inner.build(sink_id.as_str(), sink, input_schemas)?;
         self.add_node(GraphNode {
             id: sink_id.clone(),
-            parallelism: 1,
+            parallelism: sink.parallelism.unwrap_or(self.config.application.parallelism),
             key_by: Vec::new(),
             provider: ProviderNode::Sink(provider),
         });
@@ -250,7 +254,7 @@ impl<'a> GraphBuilder<'a> {
         let provider = source.inner.build(source_id.as_str(), source)?;
         self.add_node(GraphNode {
             id: source_id.clone(),
-            parallelism: 1,
+            parallelism: self.config.application.parallelism,
             key_by: Vec::new(),
             provider: ProviderNode::Source(provider),
         });
@@ -283,7 +287,7 @@ impl<'a> GraphBuilder<'a> {
         let provider = transform.inner.build(transform_id.as_str(), transform, input_schemas)?;
         self.add_node(GraphNode {
             id: transform_id.clone(),
-            parallelism: transform.parallelism.unwrap_or(1),
+            parallelism: transform.parallelism.unwrap_or(self.config.application.parallelism),
             key_by: transform.key_by.clone(),
             provider: ProviderNode::Transform(provider),
         });
@@ -346,5 +350,49 @@ impl<'a> GraphBuilder<'a> {
 
     fn leave(&mut self, id: &NodeId) {
         self.visiting.remove(id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::{ChainGraph, EdgeExchange};
+
+    fn parse_config(yaml: &str) -> AppConfig {
+        serde_yaml::from_str(yaml).unwrap()
+    }
+
+    #[test]
+    fn sink_parallelism_can_override_application_default() {
+        let config = parse_config(
+            r#"
+application:
+  parallelism: 1
+sources:
+  csv_file_source:
+    type: file
+    schema: "id int"
+    path: data/example.csv
+    format:
+      type: csv
+sinks:
+  print_sink:
+    type: print
+    inputs: [csv_file_source]
+    parallelism: 2
+    format:
+      type: json
+active_sinks: [print_sink]
+"#,
+        );
+        config.validate().unwrap();
+
+        let graph = Graph::from_config(&config).unwrap();
+        let sink = graph.node("print_sink").unwrap();
+        assert_eq!(sink.parallelism, 2);
+
+        let chain_graph = ChainGraph::from_graph(&graph).unwrap();
+        assert_eq!(chain_graph.chains.len(), 2);
+        assert!(matches!(chain_graph.edges[0].exchange, EdgeExchange::Rebalance));
     }
 }

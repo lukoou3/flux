@@ -10,7 +10,10 @@ pub fn run() -> Result<()> {
     let app_config = config::load_from_path(&config_path)?;
     let graph = Graph::from_config(&app_config)?;
     println!(
-        "loaded config: sources={}, lookups={}, transforms={}, sinks={}, active_sinks={}",
+        "loaded config: application={}, parallelism={}, channel_capacity={}, sources={}, lookups={}, transforms={}, sinks={}, active_sinks={}",
+        app_config.application.name,
+        app_config.application.parallelism,
+        app_config.application.channel_capacity,
         app_config.sources.len(),
         app_config.lookups.len(),
         app_config.transforms.len(),

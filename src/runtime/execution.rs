@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crossbeam_channel::{Receiver, unbounded};
+use crossbeam_channel::{Receiver, bounded};
 
 use crate::config::{SinkProvider, SourceProvider, TransformProvider};
 use crate::connector::{Sink, Source};
@@ -47,7 +47,7 @@ impl ExecutionGraph {
     pub fn from_graph(graph: &Graph) -> Result<Self> {
         let chain_graph = ChainGraph::from_graph(graph)?;
         validate_chain_graph(&chain_graph)?;
-        let mut channels = RuntimeChannels::new(&chain_graph)?;
+        let mut channels = RuntimeChannels::new(&chain_graph, graph.application.channel_capacity)?;
         let task_count = chain_graph.chains.iter().map(|chain| chain.parallelism).sum();
         let mut tasks = Vec::with_capacity(task_count);
 
@@ -124,7 +124,10 @@ struct RuntimeChannels {
 }
 
 impl RuntimeChannels {
-    fn new(chain_graph: &ChainGraph) -> Result<Self> {
+    fn new(chain_graph: &ChainGraph, channel_capacity: usize) -> Result<Self> {
+        if channel_capacity == 0 {
+            return Err(Error::message("channel capacity must be greater than 0"));
+        }
         let parallelisms = chain_graph
             .chains
             .iter()
@@ -143,7 +146,7 @@ impl RuntimeChannels {
             for from_index in 0..from_parallelism {
                 let mut senders = Vec::new();
                 for to_index in target_subtasks(from_index, to_parallelism, &edge.exchange)? {
-                    let (sender, receiver) = unbounded();
+                    let (sender, receiver) = bounded(channel_capacity);
                     inputs.entry(TaskId::new(edge.to, to_index)).or_default().push(receiver);
                     senders.push(sender);
                 }
