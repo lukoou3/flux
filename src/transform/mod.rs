@@ -11,7 +11,7 @@ pub use passthrough::*;
 pub use query::*;
 pub use router::*;
 
-pub trait Transform: Send {
+pub trait Transform {
     fn open(&mut self) -> Result<()> {
         Ok(())
     }

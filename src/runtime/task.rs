@@ -2,12 +2,12 @@ use crossbeam_channel::{Receiver, Select};
 
 use crate::core::RowView;
 use crate::error::{Error, Result};
-use crate::runtime::{ExchangeSet, ExecutionTask, RuntimeOperator, StreamRecord};
+use crate::runtime::{ExchangeSet, ExecutionTask, RuntimeOperator, RuntimeOperatorSpec, StreamRecord, create_runtime_operators};
 use crate::transform::Collector;
 
 pub(crate) struct ChainTask {
     name: String,
-    operators: Vec<RuntimeOperator>,
+    operator_specs: Vec<RuntimeOperatorSpec>,
     inputs: Vec<Receiver<StreamRecord>>,
     exchanges: ExchangeSet,
 }
@@ -16,7 +16,7 @@ impl ChainTask {
     pub(crate) fn from_execution_task(task: ExecutionTask) -> Self {
         Self {
             name: task.name,
-            operators: task.operators,
+            operator_specs: task.operator_specs,
             inputs: task.inputs,
             exchanges: task.exchanges,
         }
@@ -26,19 +26,20 @@ impl ChainTask {
         self.name.clone()
     }
 
-    pub(crate) fn run(mut self) -> Result<()> {
-        open_operators(&mut self.operators)?;
+    pub(crate) fn run(self) -> Result<()> {
+        let mut operators = create_runtime_operators(self.operator_specs)?;
+        open_operators(&mut operators)?;
         let result = if self.inputs.is_empty() {
-            run_source_chain(&self.name, &mut self.operators, &mut self.exchanges)
+            run_source_chain(&self.name, &mut operators, self.exchanges)
         } else {
-            run_input_chain(&self.name, &mut self.operators, self.inputs, &mut self.exchanges)
+            run_input_chain(&self.name, &mut operators, self.inputs, self.exchanges)
         };
-        let close_result = close_operators(&mut self.operators);
+        let close_result = close_operators(&mut operators);
         result.and(close_result)
     }
 }
 
-fn run_source_chain(chain_name: &str, operators: &mut [RuntimeOperator], exchanges: &mut ExchangeSet) -> Result<()> {
+fn run_source_chain(chain_name: &str, operators: &mut [RuntimeOperator], mut exchanges: ExchangeSet) -> Result<()> {
     let Some(RuntimeOperator::Source(_)) = operators.first() else {
         return Err(Error::message("source chain must start with a source operator"));
     };
@@ -52,7 +53,7 @@ fn run_source_chain(chain_name: &str, operators: &mut [RuntimeOperator], exchang
             exchanges.end()?;
             break;
         };
-        if let Err(err) = process_operators(&mut operators[1..], RowView::shared(row), exchanges) {
+        if let Err(err) = process_operators(&mut operators[1..], RowView::shared(row), &mut exchanges) {
             eprintln!("chain '{chain_name}' skipped one record after processing error: {err}");
         }
     }
@@ -63,7 +64,7 @@ fn run_input_chain(
     chain_name: &str,
     operators: &mut [RuntimeOperator],
     mut receivers: Vec<Receiver<StreamRecord>>,
-    exchanges: &mut ExchangeSet,
+    mut exchanges: ExchangeSet,
 ) -> Result<()> {
     while !receivers.is_empty() {
         let mut select = Select::new();
@@ -75,7 +76,7 @@ fn run_input_chain(
         let index = operation.index();
         match operation.recv(&receivers[index]) {
             Ok(StreamRecord::Data(row)) => {
-                if let Err(err) = process_operators(operators, RowView::shared(row), exchanges) {
+                if let Err(err) = process_operators(operators, RowView::shared(row), &mut exchanges) {
                     eprintln!("chain '{chain_name}' skipped one record after processing error: {err}");
                 }
             }

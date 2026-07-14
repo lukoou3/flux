@@ -6,6 +6,7 @@ use crate::config::{InputSchema, TransformConfig, TransformOuter, TransformProvi
 use crate::core::Schema;
 use crate::error::{Error, Result};
 use crate::transform::Transform;
+use crate::transform::query::QueryPlan;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RouterTransformConfig {
@@ -66,7 +67,11 @@ impl TransformConfig for RouterTransformConfig {
             .schema;
         let mut output_schemas = BTreeMap::new();
         for route in &self.routes {
-            output_schemas.insert(route.output.clone(), input_schema.clone());
+            let output_schema = match &route.sql {
+                Some(sql) => QueryPlan::compile(sql, &input_schema)?.output_schema().clone(),
+                None => input_schema.clone(),
+            };
+            output_schemas.insert(route.output.clone(), output_schema);
         }
         Ok(Box::new(RouterTransformProvider {
             name: name.to_string(),
