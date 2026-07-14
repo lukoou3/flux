@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{InputSchema, TransformConfig, TransformOuter, TransformProvider};
+use crate::config::{TransformConfig, TransformOuter, TransformProvider};
 use crate::core::Schema;
 use crate::error::{Error, Result};
 use crate::transform::Transform;
@@ -54,17 +54,7 @@ impl TransformConfig for RouterTransformConfig {
         Some(self.routes.iter().map(|route| route.output.clone()).collect())
     }
 
-    fn build(&self, name: &str, outer: &TransformOuter, input_schemas: Vec<InputSchema>) -> Result<Box<dyn TransformProvider>> {
-        if input_schemas.len() != 1 {
-            return Err(Error::message(format!(
-                "router transform '{name}' currently expects exactly one input schema"
-            )));
-        }
-        let input_schema = input_schemas
-            .into_iter()
-            .next()
-            .ok_or_else(|| Error::message(format!("router transform '{name}' is missing input schema")))?
-            .schema;
+    fn build(&self, name: &str, outer: &TransformOuter, input_schema: Schema) -> Result<Box<dyn TransformProvider>> {
         let mut output_schemas = BTreeMap::new();
         for route in &self.routes {
             let output_schema = match &route.sql {

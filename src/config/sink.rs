@@ -3,8 +3,9 @@ use std::fmt::Debug;
 use dyn_clone::DynClone;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{FormatConfig, InputSchema};
+use crate::config::FormatConfig;
 use crate::connector::Sink;
+use crate::core::Schema;
 use crate::error::Result;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -26,7 +27,7 @@ pub trait SinkConfig: DynClone + Debug + Send + Sync {
         Ok(())
     }
 
-    fn build(&self, name: &str, outer: &SinkOuter, input_schemas: Vec<InputSchema>) -> Result<Box<dyn SinkProvider>>;
+    fn build(&self, name: &str, outer: &SinkOuter, input_schema: Schema) -> Result<Box<dyn SinkProvider>>;
 }
 
 dyn_clone::clone_trait_object!(SinkConfig);

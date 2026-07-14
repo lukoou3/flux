@@ -18,12 +18,6 @@ pub struct TransformOuter {
     pub inner: BoxedTransformConfig,
 }
 
-#[derive(Clone, Debug)]
-pub struct InputSchema {
-    pub input: String,
-    pub schema: Schema,
-}
-
 pub type BoxedTransformConfig = Box<dyn TransformConfig>;
 
 #[typetag::serde(tag = "type")]
@@ -36,7 +30,7 @@ pub trait TransformConfig: DynClone + Debug + Send + Sync {
         None
     }
 
-    fn build(&self, name: &str, outer: &TransformOuter, input_schemas: Vec<InputSchema>) -> Result<Box<dyn TransformProvider>>;
+    fn build(&self, name: &str, outer: &TransformOuter, input_schema: Schema) -> Result<Box<dyn TransformProvider>>;
 }
 
 dyn_clone::clone_trait_object!(TransformConfig);

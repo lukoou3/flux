@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::config::{InputSchema, TransformConfig, TransformOuter, TransformProvider};
+use crate::config::{TransformConfig, TransformOuter, TransformProvider};
 use crate::core::Schema;
 use crate::error::{Error, Result};
 use crate::transform::Transform;
@@ -20,17 +20,7 @@ impl TransformConfig for QueryTransformConfig {
         Ok(())
     }
 
-    fn build(&self, name: &str, outer: &TransformOuter, input_schemas: Vec<InputSchema>) -> Result<Box<dyn TransformProvider>> {
-        if input_schemas.len() != 1 {
-            return Err(Error::message(format!(
-                "query transform '{name}' currently expects exactly one input schema"
-            )));
-        }
-        let input_schema = input_schemas
-            .into_iter()
-            .next()
-            .ok_or_else(|| Error::message(format!("query transform '{name}' is missing input schema")))?
-            .schema;
+    fn build(&self, name: &str, outer: &TransformOuter, input_schema: Schema) -> Result<Box<dyn TransformProvider>> {
         let plan = QueryPlan::compile(&self.sql, &input_schema)?;
         Ok(Box::new(QueryTransformProvider {
             name: name.to_string(),
