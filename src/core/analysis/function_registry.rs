@@ -54,46 +54,63 @@ pub fn register_function(name: &str, builder: Box<FunctionBuilder>) -> Result<()
     Ok(())
 }
 
+macro_rules! register_functions {
+    ($registry:expr, $($($name:literal)|+ => $builder:path),* $(,)?) => {
+        $(
+            $(
+                $registry.register_function($name, Box::new($builder));
+            )+
+        )*
+    };
+}
+
+macro_rules! register_cast_aliases {
+    ($registry:expr, $($($name:literal)|+ => $data_type:expr),* $(,)?) => {
+        $(
+            $(
+                $registry.register_function($name, cast_alias_builder($name, $data_type));
+            )+
+        )*
+    };
+}
+
 fn builtin_function_registry() -> FunctionRegistry {
     let mut registry = FunctionRegistry::new();
-    registry.register_function("length", Box::new(Length::create_function_expr));
-    registry.register_function("char_length", Box::new(Length::create_function_expr));
-    registry.register_function("character_length", Box::new(Length::create_function_expr));
-    register_cast_aliases(&mut registry);
+
+    register_functions!(
+        registry,
+        "length" | "char_length" | "character_length" => Length::try_new,
+    );
+
+    register_cast_aliases!(
+        registry,
+        "int" | "integer" => DataType::Int,
+        "long" | "bigint" => DataType::Long,
+        "float" => DataType::Float,
+        "double" => DataType::Double,
+        "boolean" | "bool" => DataType::Boolean,
+        "string" | "str" => DataType::String,
+        "date" => DataType::Date,
+        "timestamp" => DataType::Timestamp,
+        "binary" | "bytes" => DataType::Binary,
+    );
+
     registry
 }
 
-fn register_cast_aliases(registry: &mut FunctionRegistry) {
-    for (name, data_type) in [
-        ("int", DataType::Int),
-        ("integer", DataType::Int),
-        ("long", DataType::Long),
-        ("bigint", DataType::Long),
-        ("float", DataType::Float),
-        ("double", DataType::Double),
-        ("boolean", DataType::Boolean),
-        ("bool", DataType::Boolean),
-        ("string", DataType::String),
-        ("str", DataType::String),
-        ("date", DataType::Date),
-        ("timestamp", DataType::Timestamp),
-        ("binary", DataType::Binary),
-        ("bytes", DataType::Binary),
-    ] {
-        registry.register_function(
-            name,
-            Box::new(move |args| {
-                if args.len() != 1 {
-                    return Err(Error::message(format!("{name} requires 1 argument, found {}", args.len())));
-                }
-                let mut args = args.into_iter();
-                let child = args
-                    .next()
-                    .ok_or_else(|| Error::message(format!("{name} requires 1 argument")))?;
-                Ok(child.cast(data_type.clone()))
-            }),
-        );
+fn cast_alias_builder(name: &'static str, data_type: DataType) -> Box<FunctionBuilder> {
+    Box::new(move |args| cast_alias(name, data_type.clone(), args))
+}
+
+fn cast_alias(name: &str, data_type: DataType, args: Vec<Expr>) -> Result<Expr> {
+    if args.len() != 1 {
+        return Err(Error::message(format!("{name} requires 1 argument, found {}", args.len())));
     }
+    let mut args = args.into_iter();
+    let child = args
+        .next()
+        .ok_or_else(|| Error::message(format!("{name} requires 1 argument")))?;
+    Ok(child.cast(data_type))
 }
 
 fn normalize_name(name: &str) -> String {

@@ -17,7 +17,7 @@ impl Length {
         }
     }
 
-    pub fn create_function_expr(args: Vec<Expr>) -> Result<Expr> {
+    pub fn try_new(args: Vec<Expr>) -> Result<Expr> {
         if args.len() != 1 {
             return Err(Error::message(format!("length requires 1 argument, found {}", args.len())));
         }
