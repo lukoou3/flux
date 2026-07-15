@@ -100,16 +100,17 @@ impl<'a> ChainGraphBuilder<'a> {
     }
 
     fn build(mut self) -> Result<ChainGraph> {
-        for node_id in self.root_nodes() {
+        let root_nodes = self.root_nodes();
+        if root_nodes.is_empty() && !self.graph.nodes.is_empty() {
+            return Err(Error::message("chain graph has no root nodes; graph may contain a cycle"));
+        }
+
+        for node_id in root_nodes {
             if !self.assigned.contains(&node_id) {
-                self.build_chain_from(node_id)?;
+                self.build_chain_tree_from(node_id)?;
             }
         }
-        for node_id in self.graph.nodes.keys() {
-            if !self.assigned.contains(node_id) {
-                self.build_chain_from(node_id.clone())?;
-            }
-        }
+        self.ensure_all_nodes_assigned()?;
 
         let edges = self.build_chain_edges()?;
         Ok(ChainGraph {
@@ -128,7 +129,26 @@ impl<'a> ChainGraphBuilder<'a> {
             .collect()
     }
 
-    fn build_chain_from(&mut self, start: NodeId) -> Result<()> {
+    fn build_chain_tree_from(&mut self, start: NodeId) -> Result<()> {
+        if self.assigned.contains(&start) {
+            return Ok(());
+        }
+
+        let tail = self.build_chain_from(start)?;
+        let downstream_nodes = self
+            .outgoing_edges(&tail)
+            .into_iter()
+            .map(|edge| edge.to.clone())
+            .collect::<Vec<_>>();
+        for downstream in downstream_nodes {
+            if !self.assigned.contains(&downstream) {
+                self.build_chain_tree_from(downstream)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn build_chain_from(&mut self, start: NodeId) -> Result<NodeId> {
         let id = ChainId(self.chains.len());
         let start_node = self
             .graph
@@ -153,8 +173,30 @@ impl<'a> ChainGraphBuilder<'a> {
             current = next;
         }
 
+        let tail = nodes
+            .last()
+            .cloned()
+            .ok_or_else(|| Error::message(format!("chain '{id}' has no nodes")))?;
         self.chains.push(Chain { id, parallelism, nodes });
-        Ok(())
+        Ok(tail)
+    }
+
+    fn ensure_all_nodes_assigned(&self) -> Result<()> {
+        let unassigned = self
+            .graph
+            .nodes
+            .keys()
+            .filter(|node_id| !self.assigned.contains(node_id))
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
+        if unassigned.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::message(format!(
+                "chain graph did not assign all nodes from root traversal: {}",
+                unassigned.join(", ")
+            )))
+        }
     }
 
     fn next_chainable_node(&self, current: &NodeId) -> Option<NodeId> {
@@ -235,5 +277,59 @@ impl<'a> ChainGraphBuilder<'a> {
 
     fn outgoing_edges(&self, id: &NodeId) -> Vec<&GraphEdge> {
         self.graph.edges.iter().filter(|edge| edge.from.node() == id).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::AppConfig;
+    use crate::runtime::Graph;
+
+    fn parse_config(yaml: &str) -> AppConfig {
+        serde_yaml::from_str(yaml).unwrap()
+    }
+
+    #[test]
+    fn root_traversal_builds_downstream_branch_chains() {
+        let config = parse_config(
+            r#"
+sources:
+  csv_file_source:
+    type: file
+    schema: "id int, name string"
+    path: data/example.csv
+    format:
+      type: csv
+transforms:
+  route:
+    type: router
+    inputs: [csv_file_source]
+    routes:
+      - output: left
+      - output: right
+sinks:
+  left_sink:
+    type: print
+    inputs: [route.left]
+    format:
+      type: json
+  right_sink:
+    type: print
+    inputs: [route.right]
+    format:
+      type: json
+active_sinks: [left_sink, right_sink]
+"#,
+        );
+        config.validate().unwrap();
+        let graph = Graph::from_config(&config).unwrap();
+
+        let chain_graph = ChainGraph::from_graph(&graph).unwrap();
+
+        assert_eq!(chain_graph.node_to_chain.len(), graph.nodes.len());
+        assert_eq!(chain_graph.chains.len(), 3);
+        assert!(chain_graph.edges.iter().any(|edge| edge.stream.to_string() == "route.left"));
+        assert!(chain_graph.edges.iter().any(|edge| edge.stream.to_string() == "route.right"));
     }
 }
