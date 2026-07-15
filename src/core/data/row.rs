@@ -79,6 +79,18 @@ pub trait Row: Debug + Display {
     fn get_string(&self, index: usize) -> Result<&str> {
         self.get_value(index)?.get_string()
     }
+
+    fn get_binary(&self, index: usize) -> Result<&[u8]> {
+        self.get_value(index)?.get_binary()
+    }
+
+    fn get_array(&self, index: usize) -> Result<&[Value]> {
+        self.get_value(index)?.get_array()
+    }
+
+    fn get_struct(&self, index: usize) -> Result<&dyn Row> {
+        self.get_value(index)?.get_struct()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]

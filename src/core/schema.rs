@@ -13,6 +13,9 @@ pub enum DataType {
     Double,
     Boolean,
     String,
+    Date,
+    Timestamp,
+    Binary,
     Array(Box<DataType>),
     Struct(Vec<Field>),
 }
@@ -43,6 +46,9 @@ impl FromStr for DataType {
             "double" => Ok(DataType::Double),
             "bool" | "boolean" => Ok(DataType::Boolean),
             "string" | "str" => Ok(DataType::String),
+            "date" => Ok(DataType::Date),
+            "timestamp" | "datetime" => Ok(DataType::Timestamp),
+            "binary" | "bytes" => Ok(DataType::Binary),
             other => Err(Error::message(format!("unsupported data type '{other}'"))),
         }
     }
@@ -58,6 +64,9 @@ impl Display for DataType {
             DataType::Double => write!(f, "double"),
             DataType::Boolean => write!(f, "boolean"),
             DataType::String => write!(f, "string"),
+            DataType::Date => write!(f, "date"),
+            DataType::Timestamp => write!(f, "timestamp"),
+            DataType::Binary => write!(f, "binary"),
             DataType::Array(element_type) => write!(f, "array<{element_type}>"),
             DataType::Struct(fields) => {
                 write!(f, "struct<")?;
@@ -179,6 +188,14 @@ mod tests {
     fn parse_null_type() {
         let schema = parse_schema("placeholder null").unwrap();
         assert_eq!(schema.field(0).data_type, DataType::Null);
+    }
+
+    #[test]
+    fn parse_date_timestamp_binary_types() {
+        let schema = parse_schema("d date, ts timestamp, raw binary").unwrap();
+        assert_eq!(schema.field(0).data_type, DataType::Date);
+        assert_eq!(schema.field(1).data_type, DataType::Timestamp);
+        assert_eq!(schema.field(2).data_type, DataType::Binary);
     }
 
     #[test]

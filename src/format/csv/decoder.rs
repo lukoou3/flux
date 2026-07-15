@@ -1,3 +1,5 @@
+use chrono::{Datelike, NaiveDate, NaiveDateTime};
+
 use crate::core::{DataType, GenericRow, RowRef, Schema, Value};
 use crate::error::{Error, Result};
 use crate::format::Decoder;
@@ -53,12 +55,40 @@ impl CsvDecoder {
                 .map(Value::Boolean)
                 .map_err(|err| Error::message(format!("failed to parse field '{}' as boolean: {err}", field.name))),
             DataType::String => Ok(Value::string(text)),
+            DataType::Date => parse_date_value(text)
+                .map(Value::Int)
+                .map_err(|err| Error::message(format!("failed to parse field '{}' as date: {err}", field.name))),
+            DataType::Timestamp => parse_timestamp_value(text)
+                .map(Value::Long)
+                .map_err(|err| Error::message(format!("failed to parse field '{}' as timestamp: {err}", field.name))),
+            DataType::Binary => Ok(Value::binary(bytes.to_vec())),
             DataType::Array(_) | DataType::Struct(_) => Err(Error::message(format!(
                 "csv decoder does not support complex field '{}' of type {} yet",
                 field.name, field.data_type
             ))),
         }
     }
+}
+
+fn parse_date_value(text: &str) -> Result<i32> {
+    if let Ok(days) = text.parse::<i32>() {
+        return Ok(days);
+    }
+    NaiveDate::parse_from_str(text, "%Y-%m-%d")
+        .map(|date| date.num_days_from_ce())
+        .map_err(|err| Error::message(err.to_string()))
+}
+
+fn parse_timestamp_value(text: &str) -> Result<i64> {
+    if let Ok(micros) = text.parse::<i64>() {
+        return Ok(micros);
+    }
+    for format in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M:%S"] {
+        if let Ok(timestamp) = NaiveDateTime::parse_from_str(text, format) {
+            return Ok(timestamp.and_utc().timestamp_micros());
+        }
+    }
+    Err(Error::message(format!("invalid timestamp '{text}'")))
 }
 
 impl Decoder for CsvDecoder {
@@ -109,5 +139,16 @@ mod tests {
         let mut decoder = CsvDecoder::new(schema);
         let row = decoder.decode(br#"1,"Alice, Bob""#).unwrap();
         assert_eq!(row.get_string(1).unwrap(), "Alice, Bob");
+    }
+
+    #[test]
+    fn decode_date_timestamp_binary_row() {
+        let schema = parse_schema("d date, ts timestamp, raw binary").unwrap();
+        let mut decoder = CsvDecoder::new(schema);
+        let row = decoder.decode(b"2024-01-02,2024-01-02 03:04:05,abc").unwrap();
+
+        assert!(row.get_int(0).unwrap() > 0);
+        assert!(row.get_long(1).unwrap() > 0);
+        assert_eq!(row.get_binary(2).unwrap(), b"abc");
     }
 }

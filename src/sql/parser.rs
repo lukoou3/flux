@@ -581,6 +581,14 @@ mod tests {
     }
 
     #[test]
+    fn parse_date_timestamp_binary_data_types() {
+        let fields = super::parse_table_schema("d date, ts timestamp, raw binary").unwrap();
+        assert_eq!(fields[0].data_type, DataType::Date);
+        assert_eq!(fields[1].data_type, DataType::Timestamp);
+        assert_eq!(fields[2].data_type, DataType::Binary);
+    }
+
+    #[test]
     fn parse_cast_with_complex_data_type() {
         let expr = parse_expr("cast(payload as struct<id:int,name:string>)").unwrap();
         let Expr::Cast(cast) = expr else {

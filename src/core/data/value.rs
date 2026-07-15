@@ -1,9 +1,11 @@
 use std::cmp::Ordering;
 use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use arcstr::ArcStr;
 
+use super::row::{GenericRow, Row, RowRef};
 use crate::error::{Error, Result};
 
 #[derive(Clone, Debug)]
@@ -15,6 +17,9 @@ pub enum Value {
     Double(f64),
     Boolean(bool),
     String(ArcStr),
+    Binary(Arc<[u8]>),
+    Array(Arc<[Value]>),
+    Struct(RowRef),
 }
 
 impl Value {
@@ -44,6 +49,22 @@ impl Value {
 
     pub fn string(value: impl Into<ArcStr>) -> Self {
         Value::String(value.into())
+    }
+
+    pub fn binary(value: impl Into<Arc<[u8]>>) -> Self {
+        Value::Binary(value.into())
+    }
+
+    pub fn array(values: impl Into<Arc<[Value]>>) -> Self {
+        Value::Array(values.into())
+    }
+
+    pub fn struct_value(row: RowRef) -> Self {
+        Value::Struct(row)
+    }
+
+    pub fn struct_from_values(values: Vec<Value>) -> Self {
+        Value::Struct(GenericRow::new(values).into_row_ref())
     }
 
     pub fn is_null(&self) -> bool {
@@ -100,6 +121,27 @@ impl Value {
         }
     }
 
+    pub fn as_binary(&self) -> Option<&[u8]> {
+        match self {
+            Value::Binary(value) => Some(value.as_ref()),
+            _ => None,
+        }
+    }
+
+    pub fn as_array(&self) -> Option<&[Value]> {
+        match self {
+            Value::Array(values) => Some(values.as_ref()),
+            _ => None,
+        }
+    }
+
+    pub fn as_struct(&self) -> Option<&dyn Row> {
+        match self {
+            Value::Struct(row) => Some(row.as_ref()),
+            _ => None,
+        }
+    }
+
     pub fn get_int(&self) -> Result<i32> {
         self.as_int().ok_or_else(|| Error::message(format!("{self:?} is not an int")))
     }
@@ -128,6 +170,21 @@ impl Value {
         self.as_string()
             .ok_or_else(|| Error::message(format!("{self:?} is not a string")))
     }
+
+    pub fn get_binary(&self) -> Result<&[u8]> {
+        self.as_binary()
+            .ok_or_else(|| Error::message(format!("{self:?} is not binary")))
+    }
+
+    pub fn get_array(&self) -> Result<&[Value]> {
+        self.as_array()
+            .ok_or_else(|| Error::message(format!("{self:?} is not an array")))
+    }
+
+    pub fn get_struct(&self) -> Result<&dyn Row> {
+        self.as_struct()
+            .ok_or_else(|| Error::message(format!("{self:?} is not a struct")))
+    }
 }
 
 impl Display for Value {
@@ -140,8 +197,42 @@ impl Display for Value {
             Value::Double(value) => write!(f, "{value}"),
             Value::Boolean(value) => write!(f, "{value}"),
             Value::String(value) => write!(f, "'{value}'"),
+            Value::Binary(value) => {
+                write!(f, "[")?;
+                for (index, byte) in value.iter().enumerate() {
+                    if index > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{byte}")?;
+                }
+                write!(f, "]")
+            }
+            Value::Array(values) => write_values(f, values, "[", "]"),
+            Value::Struct(row) => write_row_values(f, row.as_ref(), "struct(", ")"),
         }
     }
+}
+
+fn write_values(f: &mut Formatter<'_>, values: &[Value], prefix: &str, suffix: &str) -> std::fmt::Result {
+    write!(f, "{prefix}")?;
+    for (index, value) in values.iter().enumerate() {
+        if index > 0 {
+            write!(f, ", ")?;
+        }
+        write!(f, "{value}")?;
+    }
+    write!(f, "{suffix}")
+}
+
+fn write_row_values(f: &mut Formatter<'_>, row: &dyn Row, prefix: &str, suffix: &str) -> std::fmt::Result {
+    write!(f, "{prefix}")?;
+    for index in 0..row.len() {
+        if index > 0 {
+            write!(f, ", ")?;
+        }
+        write!(f, "{}", row.get(index))?;
+    }
+    write!(f, "{suffix}")
 }
 
 impl Eq for Value {}
@@ -156,9 +247,16 @@ impl PartialEq for Value {
             (Value::Double(left), Value::Double(right)) => left == right,
             (Value::Boolean(left), Value::Boolean(right)) => left == right,
             (Value::String(left), Value::String(right)) => left == right,
+            (Value::Binary(left), Value::Binary(right)) => left == right,
+            (Value::Array(left), Value::Array(right)) => left == right,
+            (Value::Struct(left), Value::Struct(right)) => rows_equal(left.as_ref(), right.as_ref()),
             _ => false,
         }
     }
+}
+
+fn rows_equal(left: &dyn Row, right: &dyn Row) -> bool {
+    left.len() == right.len() && (0..left.len()).all(|index| left.get(index) == right.get(index))
 }
 
 impl Hash for Value {
@@ -172,7 +270,17 @@ impl Hash for Value {
             Value::Double(value) => value.to_bits().hash(state),
             Value::Boolean(value) => value.hash(state),
             Value::String(value) => value.hash(state),
+            Value::Binary(value) => value.hash(state),
+            Value::Array(values) => values.hash(state),
+            Value::Struct(row) => hash_row(row.as_ref(), state),
         }
+    }
+}
+
+fn hash_row<H: Hasher>(row: &dyn Row, state: &mut H) {
+    row.len().hash(state);
+    for index in 0..row.len() {
+        row.get(index).hash(state);
     }
 }
 
@@ -186,7 +294,38 @@ impl PartialOrd for Value {
             (Value::Double(left), Value::Double(right)) => Some(left.total_cmp(right)),
             (Value::Boolean(left), Value::Boolean(right)) => left.partial_cmp(right),
             (Value::String(left), Value::String(right)) => left.partial_cmp(right),
+            (Value::Binary(left), Value::Binary(right)) => left.partial_cmp(right),
+            (Value::Array(left), Value::Array(right)) => left.partial_cmp(right),
+            (Value::Struct(left), Value::Struct(right)) => row_partial_cmp(left.as_ref(), right.as_ref()),
             _ => None,
         }
+    }
+}
+
+fn row_partial_cmp(left: &dyn Row, right: &dyn Row) -> Option<Ordering> {
+    for index in 0..left.len().min(right.len()) {
+        match left.get(index).partial_cmp(right.get(index))? {
+            Ordering::Equal => {}
+            ordering => return Some(ordering),
+        }
+    }
+    left.len().partial_cmp(&right.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn array_and_struct_values_hold_nested_values() {
+        let array = Value::array(vec![Value::int(1), Value::string("a")]);
+        let struct_value = Value::struct_from_values(vec![Value::long(2), array.clone()]);
+
+        assert_eq!(array.get_array().unwrap(), &[Value::int(1), Value::string("a")]);
+        let struct_row = struct_value.get_struct().unwrap();
+        assert_eq!(struct_row.len(), 2);
+        assert_eq!(struct_row.get(0), &Value::long(2));
+        assert_eq!(struct_row.get(1), &array);
+        assert_eq!(struct_value.to_string(), "struct(2, [1, 'a'])");
     }
 }
