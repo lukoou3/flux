@@ -3,8 +3,8 @@ use std::sync::{LazyLock, RwLock};
 
 use crate::core::DataType;
 use crate::core::expr::{
-    CaseWhen, Concat, ConcatWs, Expr, GetArrayItem, GetStructField, If, Length, Lower, SplitPart, StringReplace, StringSplit,
-    StringTrim, Substring, Upper,
+    Bin, CaseWhen, Ceil, Concat, ConcatWs, Expr, Floor, GetArrayItem, GetStructField, If, Length, Lower, Pow, Round, SplitPart,
+    StringReplace, StringSplit, StringTrim, Substring, Upper,
 };
 use crate::error::{Error, Result};
 
@@ -94,6 +94,11 @@ fn builtin_function_registry() -> FunctionRegistry {
         "split_part" => SplitPart::try_new,
         "if" => If::try_new,
         "case_when" => CaseWhen::try_new,
+        "pow" | "power" => Pow::try_new,
+        "round" => Round::try_new,
+        "floor" => Floor::try_new,
+        "ceil" | "ceiling" => Ceil::try_new,
+        "bin" => Bin::try_new,
         "get_struct_field" => GetStructField::try_new,
         "get_array_item" => GetArrayItem::try_new,
     );

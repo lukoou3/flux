@@ -224,6 +224,34 @@ mod tests {
     }
 
     #[test]
+    fn expression_root_runs_math_functions() {
+        let schema = parse_schema("base int, exp int, value double, bits int").unwrap();
+        let plan = QueryPlan::compile(
+            "select pow(base, exp) as p, round(value, 1) as r, floor(value) as f, ceil(value) as c, bin(bits) as b, bin(bits, true) as bp from tbl",
+            &schema,
+        )
+        .unwrap();
+        assert_eq!(
+            plan.output_schema().to_string(),
+            "p double, r double, f long, c long, b string, bp string"
+        );
+
+        let mut transform = plan.create_transform().unwrap();
+        let input = GenericRow::new(vec![Value::int(2), Value::int(3), Value::double(12.34), Value::int(5)]);
+        let mut collector = TestCollector::default();
+
+        transform.process(RowView::borrowed(&input), &mut collector).unwrap();
+
+        let output = collector.row.unwrap();
+        assert_eq!(output.get_double(0).unwrap(), 8.0);
+        assert_eq!(output.get_double(1).unwrap(), 12.3);
+        assert_eq!(output.get_long(2).unwrap(), 12);
+        assert_eq!(output.get_long(3).unwrap(), 13);
+        assert_eq!(output.get_string(4).unwrap(), "101");
+        assert_eq!(output.get_string(5).unwrap(), "00000000000000000000000000000101");
+    }
+
+    #[test]
     fn expression_root_runs_cast_alias_function() {
         let schema = parse_schema("id string").unwrap();
         let expression = crate::core::sql_utils::parse_expr("int(id)", &schema).unwrap();

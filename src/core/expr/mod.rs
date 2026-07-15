@@ -10,12 +10,14 @@ use crate::error::{Error, Result};
 
 mod complex_type_extractor;
 mod conditional;
+mod math;
 mod scalar_function;
 mod string;
 mod tree_node;
 
 pub use complex_type_extractor::*;
 pub use conditional::*;
+pub use math::*;
 pub use scalar_function::*;
 pub use string::*;
 
