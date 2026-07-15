@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use itertools::Itertools;
 
+use crate::core::physical_expr::can_cast;
 use crate::core::tree_node::{Transformed, TreeNode};
 use crate::core::{DataType, Value};
 use crate::error::{Error, Result};
@@ -196,6 +197,76 @@ impl Expr {
         self.children().iter().all(|child| child.resolved())
     }
 
+    pub fn check_input_data_types(&self) -> Result<()> {
+        match self {
+            Expr::UnresolvedAttribute(_)
+            | Expr::UnresolvedStar(_)
+            | Expr::UnresolvedAlias(_)
+            | Expr::UnresolvedExtractValue(_)
+            | Expr::UnresolvedFunction(_)
+            | Expr::UnresolvedGenerator(_)
+            | Expr::BoundReference(_)
+            | Expr::AttributeReference(_)
+            | Expr::Literal(_)
+            | Expr::Alias(_) => Ok(()),
+            Expr::Cast(Cast { child, data_type }) => {
+                let from = child
+                    .data_type()
+                    .ok_or_else(|| Error::message(format!("cannot infer type for {}", child.sql())))?;
+                if can_cast(from, data_type) {
+                    Ok(())
+                } else {
+                    Err(Error::message(format!("cannot cast {from} to {data_type}")))
+                }
+            }
+            Expr::Not(child) => {
+                let child_type = child
+                    .data_type()
+                    .ok_or_else(|| Error::message(format!("cannot infer type for {}", child.sql())))?;
+                if child_type.is_boolean() {
+                    Ok(())
+                } else {
+                    Err(Error::message(format!("{} requires boolean type, not {child_type}", self.sql())))
+                }
+            }
+            Expr::IsNull(_) | Expr::IsNotNull(_) => Ok(()),
+            Expr::BinaryOperator(BinaryOperator { left, op, right }) => check_binary_input_data_types(self, left, *op, right),
+            Expr::Like(Like { expr, pattern }) | Expr::RLike(Like { expr, pattern }) => {
+                let expr_type = expr
+                    .data_type()
+                    .ok_or_else(|| Error::message(format!("cannot infer type for {}", expr.sql())))?;
+                let pattern_type = pattern
+                    .data_type()
+                    .ok_or_else(|| Error::message(format!("cannot infer type for {}", pattern.sql())))?;
+                if expr_type != &DataType::String {
+                    Err(Error::message(format!("{} requires string expression, not {expr_type}", self.sql())))
+                } else if pattern_type != &DataType::String {
+                    Err(Error::message(format!("{} requires string pattern, not {pattern_type}", self.sql())))
+                } else {
+                    Ok(())
+                }
+            }
+            Expr::In(In { value, list }) => {
+                let value_type = value
+                    .data_type()
+                    .ok_or_else(|| Error::message(format!("cannot infer type for {}", value.sql())))?;
+                for expr in list {
+                    let data_type = expr
+                        .data_type()
+                        .ok_or_else(|| Error::message(format!("cannot infer type for {}", expr.sql())))?;
+                    if data_type != value_type {
+                        return Err(Error::message(format!(
+                            "{} requires same input types, but got {value_type} and {data_type}",
+                            self.sql()
+                        )));
+                    }
+                }
+                Ok(())
+            }
+            Expr::ScalarFunction(function) => function.check_input_data_types(),
+        }
+    }
+
     pub fn foldable(&self) -> bool {
         match self {
             Expr::Literal(_) => true,
@@ -303,6 +374,71 @@ impl Expr {
                 format!("{} in ({})", value.sql(), list.iter().map(Expr::sql).join(", "))
             }
         }
+    }
+}
+
+fn check_binary_input_data_types(expr: &Expr, left: &Expr, op: Operator, right: &Expr) -> Result<()> {
+    let left_type = left
+        .data_type()
+        .ok_or_else(|| Error::message(format!("cannot infer type for {}", left.sql())))?;
+    let right_type = right
+        .data_type()
+        .ok_or_else(|| Error::message(format!("cannot infer type for {}", right.sql())))?;
+
+    if matches!(op, Operator::BitShiftLeft | Operator::BitShiftRight | Operator::BitShiftRightUnsigned) {
+        if !left_type.is_integral() || right_type != &DataType::Int {
+            return Err(Error::message(format!(
+                "{} requires (int/long, int) input types, but got ({left_type}, {right_type})",
+                expr.sql()
+            )));
+        }
+        return Ok(());
+    }
+
+    if left_type != right_type {
+        return Err(Error::message(format!(
+            "{} requires same input types, but got {left_type} and {right_type}",
+            expr.sql()
+        )));
+    }
+
+    match op {
+        Operator::Plus | Operator::Minus | Operator::Multiply | Operator::Modulo => {
+            if left_type.is_numeric() {
+                Ok(())
+            } else {
+                Err(Error::message(format!("{} requires numeric type, not {left_type}", expr.sql())))
+            }
+        }
+        Operator::Divide => {
+            if matches!(left_type, DataType::Long | DataType::Double) {
+                Ok(())
+            } else {
+                Err(Error::message(format!("{} requires long/double type, not {left_type}", expr.sql())))
+            }
+        }
+        Operator::BitAnd | Operator::BitOr | Operator::BitXor => {
+            if left_type.is_integral() {
+                Ok(())
+            } else {
+                Err(Error::message(format!("{} requires integral type, not {left_type}", expr.sql())))
+            }
+        }
+        Operator::Eq | Operator::NotEq | Operator::Lt | Operator::LtEq | Operator::Gt | Operator::GtEq => {
+            if left_type.is_orderable() {
+                Ok(())
+            } else {
+                Err(Error::message(format!("{} requires orderable type, not {left_type}", expr.sql())))
+            }
+        }
+        Operator::And | Operator::Or => {
+            if left_type.is_boolean() {
+                Ok(())
+            } else {
+                Err(Error::message(format!("{} requires boolean type, not {left_type}", expr.sql())))
+            }
+        }
+        Operator::BitShiftLeft | Operator::BitShiftRight | Operator::BitShiftRightUnsigned => Ok(()),
     }
 }
 

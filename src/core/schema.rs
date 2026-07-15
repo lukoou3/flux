@@ -32,6 +32,22 @@ impl DataType {
     pub fn is_boolean(&self) -> bool {
         matches!(self, DataType::Boolean)
     }
+
+    pub fn is_orderable(&self) -> bool {
+        matches!(
+            self,
+            DataType::Null
+                | DataType::Int
+                | DataType::Long
+                | DataType::Float
+                | DataType::Double
+                | DataType::Boolean
+                | DataType::String
+                | DataType::Date
+                | DataType::Timestamp
+                | DataType::Binary
+        )
+    }
 }
 
 impl FromStr for DataType {

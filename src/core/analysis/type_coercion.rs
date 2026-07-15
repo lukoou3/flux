@@ -61,6 +61,11 @@ fn coerce_binary(left: Expr, op: Operator, right: Expr) -> Result<Transformed<Ex
                 left_type != left_target || right_type != right_target,
             ));
         }
+        Operator::Divide => common_type(&left_type, &right_type).map(|data_type| match data_type {
+            DataType::Int => DataType::Long,
+            DataType::Float => DataType::Double,
+            data_type => data_type,
+        }),
         _ => common_type(&left_type, &right_type),
     };
 

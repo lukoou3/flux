@@ -62,11 +62,12 @@ impl Analyzer {
                         Expr::UnresolvedGenerator(generator) => {
                             Err(Error::message(format!("cannot resolve generator '{}'", generator.name)))
                         }
-                        Expr::ScalarFunction(function) => {
-                            function.check_input_data_types()?;
-                            Ok(Transformed::no(Expr::ScalarFunction(function)))
+                        expr => {
+                            expr.check_input_data_types().map_err(|err| {
+                                Error::message(format!("cannot resolve {} due to data type mismatch: {err}", expr.sql()))
+                            })?;
+                            Ok(Transformed::no(expr))
                         }
-                        expr => Ok(Transformed::no(expr)),
                     })
                 }),
             })?

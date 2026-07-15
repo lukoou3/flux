@@ -96,4 +96,26 @@ mod tests {
 
         assert!(parse_expr("length(id)", &schema).is_err());
     }
+
+    #[test]
+    fn reject_invalid_boolean_expression_type() {
+        let schema = parse_schema("id int").unwrap();
+
+        assert!(parse_filter("id and true", &schema).is_err());
+    }
+
+    #[test]
+    fn reject_invalid_arithmetic_expression_type() {
+        let schema = parse_schema("id int").unwrap();
+
+        assert!(parse_expr("id + true", &schema).is_err());
+    }
+
+    #[test]
+    fn divide_ints_are_coerced_to_long() {
+        let schema = parse_schema("id int").unwrap();
+        let expression = parse_expr("id / 2", &schema).unwrap();
+
+        assert_eq!(expression.expr.data_type(), Some(&crate::core::DataType::Long));
+    }
 }
