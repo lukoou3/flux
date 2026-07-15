@@ -1,14 +1,16 @@
-use crossbeam_channel::{Receiver, Select};
+use crossbeam_channel::Select;
 
 use crate::core::RowView;
 use crate::error::{Error, Result};
-use crate::runtime::{ExchangeSet, ExecutionTask, RuntimeOperator, RuntimeOperatorSpec, StreamRecord, create_runtime_operators};
+use crate::runtime::{
+    ExchangeSet, ExecutionTask, RuntimeInput, RuntimeOperator, RuntimeOperatorSpec, StreamRecord, create_runtime_operators,
+};
 use crate::transform::Collector;
 
 pub(crate) struct ChainTask {
     name: String,
     operator_specs: Vec<RuntimeOperatorSpec>,
-    inputs: Vec<Receiver<StreamRecord>>,
+    inputs: Vec<RuntimeInput>,
     exchanges: ExchangeSet,
 }
 
@@ -63,28 +65,34 @@ fn run_source_chain(chain_name: &str, operators: &mut [RuntimeOperator], mut exc
 fn run_input_chain(
     chain_name: &str,
     operators: &mut [RuntimeOperator],
-    mut receivers: Vec<Receiver<StreamRecord>>,
+    mut inputs: Vec<RuntimeInput>,
     mut exchanges: ExchangeSet,
 ) -> Result<()> {
-    while !receivers.is_empty() {
+    while !inputs.is_empty() {
         let mut select = Select::new();
-        for receiver in &receivers {
-            select.recv(receiver);
+        for input in &inputs {
+            select.recv(&input.receiver);
         }
 
         let operation = select.select();
         let index = operation.index();
-        match operation.recv(&receivers[index]) {
+        match operation.recv(&inputs[index].receiver) {
             Ok(StreamRecord::Data(row)) => {
                 if let Err(err) = process_operators(operators, RowView::shared(row), &mut exchanges) {
                     tracing::warn!(chain = chain_name, error = %err, "skipped one record after processing error");
                 }
             }
             Ok(StreamRecord::End) => {
-                receivers.swap_remove(index);
+                if inputs[index].remaining_ends == 0 {
+                    return Err(Error::message(format!("chain '{chain_name}' received more end records than expected")));
+                }
+                inputs[index].remaining_ends -= 1;
+                if inputs[index].remaining_ends == 0 {
+                    inputs.swap_remove(index);
+                }
             }
             Err(_) => {
-                receivers.swap_remove(index);
+                inputs.swap_remove(index);
             }
         }
     }

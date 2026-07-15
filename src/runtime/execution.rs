@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crossbeam_channel::{Receiver, bounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 
 use crate::config::{SinkProvider, SourceProvider, TransformProvider};
 use crate::connector::{Sink, Source};
@@ -39,8 +39,13 @@ impl TaskId {
 pub(crate) struct ExecutionTask {
     pub name: String,
     pub operator_specs: Vec<RuntimeOperatorSpec>,
-    pub inputs: Vec<Receiver<StreamRecord>>,
+    pub inputs: Vec<RuntimeInput>,
     pub exchanges: ExchangeSet,
+}
+
+pub(crate) struct RuntimeInput {
+    pub receiver: Receiver<StreamRecord>,
+    pub remaining_ends: usize,
 }
 
 impl ExecutionGraph {
@@ -113,8 +118,13 @@ pub(crate) fn create_runtime_operators(specs: Vec<RuntimeOperatorSpec>) -> Resul
 }
 
 struct RuntimeChannels {
-    inputs: BTreeMap<TaskId, Vec<Receiver<StreamRecord>>>,
+    inputs: BTreeMap<TaskId, Vec<RuntimeInput>>,
     exchanges: BTreeMap<TaskId, ExchangeSet>,
+}
+
+struct RuntimeChannel {
+    sender: Sender<StreamRecord>,
+    input_index: usize,
 }
 
 impl RuntimeChannels {
@@ -127,9 +137,10 @@ impl RuntimeChannels {
             .iter()
             .map(|chain| (chain.id, chain.parallelism))
             .collect::<BTreeMap<_, _>>();
-        let mut inputs: BTreeMap<TaskId, Vec<Receiver<StreamRecord>>> = BTreeMap::new();
+        let mut channels: BTreeMap<(usize, TaskId), RuntimeChannel> = BTreeMap::new();
+        let mut inputs: BTreeMap<TaskId, Vec<RuntimeInput>> = BTreeMap::new();
         let mut exchanges: BTreeMap<TaskId, ExchangeSet> = BTreeMap::new();
-        for edge in &chain_graph.edges {
+        for (edge_index, edge) in chain_graph.edges.iter().enumerate() {
             let from_parallelism = *parallelisms
                 .get(&edge.from)
                 .ok_or_else(|| Error::message(format!("chain '{}' has no parallelism", edge.from)))?;
@@ -140,8 +151,26 @@ impl RuntimeChannels {
             for from_index in 0..from_parallelism {
                 let mut senders = Vec::new();
                 for to_index in target_subtasks(from_index, to_parallelism, &edge.exchange)? {
-                    let (sender, receiver) = bounded(channel_capacity);
-                    inputs.entry(TaskId::new(edge.to, to_index)).or_default().push(receiver);
+                    let target_task = TaskId::new(edge.to, to_index);
+                    let channel = channels.entry((edge_index, target_task)).or_insert_with(|| {
+                        let (sender, receiver) = bounded(channel_capacity);
+                        let target_inputs = inputs.entry(target_task).or_default();
+                        let input_index = target_inputs.len();
+                        target_inputs.push(RuntimeInput {
+                            receiver,
+                            remaining_ends: 0,
+                        });
+                        RuntimeChannel { sender, input_index }
+                    });
+                    let sender = channel.sender.clone();
+                    let input_index = channel.input_index;
+                    let target_inputs = inputs
+                        .get_mut(&target_task)
+                        .ok_or_else(|| Error::message(format!("target task '{:?}' has no input channel", target_task)))?;
+                    let input = target_inputs.get_mut(input_index).ok_or_else(|| {
+                        Error::message(format!("target task '{:?}' input channel index {input_index} is missing", target_task))
+                    })?;
+                    input.remaining_ends += 1;
                     senders.push(sender);
                 }
 
@@ -154,7 +183,7 @@ impl RuntimeChannels {
         Ok(Self { inputs, exchanges })
     }
 
-    fn take_inputs(&mut self, task_id: TaskId) -> Vec<Receiver<StreamRecord>> {
+    fn take_inputs(&mut self, task_id: TaskId) -> Vec<RuntimeInput> {
         self.inputs.remove(&task_id).unwrap_or_default()
     }
 
@@ -178,5 +207,55 @@ fn target_subtasks(from_index: usize, to_parallelism: usize, exchange: &crate::r
             Ok(vec![from_index])
         }
         crate::runtime::EdgeExchange::Rebalance | crate::runtime::EdgeExchange::KeyBy(_) => Ok((0..to_parallelism).collect()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config::AppConfig;
+    use crate::runtime::{ChainGraph, ExecutionGraph, Graph};
+
+    fn parse_config(yaml: &str) -> AppConfig {
+        serde_yaml::from_str(yaml).unwrap()
+    }
+
+    #[test]
+    fn target_receiver_is_created_per_input_edge() {
+        let config = parse_config(
+            r#"
+application:
+  parallelism: 2
+sources:
+  left_source:
+    type: file
+    schema: "id int"
+    path: data/left.csv
+    format:
+      type: csv
+  right_source:
+    type: file
+    schema: "id int"
+    path: data/right.csv
+    format:
+      type: csv
+sinks:
+  print_sink:
+    type: print
+    inputs: [left_source, right_source]
+    parallelism: 1
+    format:
+      type: json
+active_sinks: [print_sink]
+"#,
+        );
+        config.validate().unwrap();
+        let graph = Graph::from_config(&config).unwrap();
+        let chain_graph = ChainGraph::from_graph(&graph).unwrap();
+        let execution_graph = ExecutionGraph::from_chain_graph(&graph, &chain_graph).unwrap();
+
+        let sink_task = execution_graph.tasks.iter().find(|task| task.name == "print_sink-0").unwrap();
+        assert_eq!(sink_task.inputs.len(), 2);
+        assert_eq!(sink_task.inputs[0].remaining_ends, 2);
+        assert_eq!(sink_task.inputs[1].remaining_ends, 2);
     }
 }
