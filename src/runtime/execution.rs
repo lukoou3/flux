@@ -122,6 +122,35 @@ struct RuntimeChannels {
     exchanges: BTreeMap<TaskId, ExchangeSet>,
 }
 
+// Runtime input channels are grouped by input edge and target subtask.
+//
+// Example:
+//
+//   left_chain-0  -- edge 0 --> join_chain-0
+//   left_chain-1  -- edge 0 --> join_chain-0
+//   right_chain-0 -- edge 1 --> join_chain-0
+//   right_chain-1 -- edge 1 --> join_chain-0
+//
+// join_chain-0 receives one RuntimeInput per upstream edge:
+//
+//   inputs[join_chain-0] = [
+//       receiver for edge 0,  // written by left_chain-0 and left_chain-1
+//       receiver for edge 1,  // written by right_chain-0 and right_chain-1
+//   ]
+//
+// If join_chain has parallelism 2, join_chain-1 gets its own receivers:
+//
+//   inputs[join_chain-1] = [
+//       receiver for edge 0,
+//       receiver for edge 1,
+//   ]
+//
+// So the number of RuntimeInput values for a target subtask is the number of
+// upstream edges that can write to it, not the number of upstream subtasks.
+//
+// Each upstream subtask writer on the same edge increments remaining_ends, so
+// an edge receiver is closed only after all writers for that edge and target
+// subtask have sent StreamRecord::End.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 struct InputChannelKey {
     edge_index: usize,
