@@ -3,11 +3,13 @@
 use crate::core::RowView;
 use crate::error::Result;
 
+pub mod filter;
 pub(crate) mod operator;
 pub mod passthrough;
 pub mod query;
 pub mod router;
 
+pub use filter::*;
 pub use passthrough::*;
 pub use query::*;
 pub use router::*;
