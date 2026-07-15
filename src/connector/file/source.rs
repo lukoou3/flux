@@ -4,15 +4,16 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{FormatConfig, SourceConfig, SourceOuter, SourceProvider};
+use crate::config::{FormatConfig, SourceConfig, SourceProvider};
 use crate::connector::Source;
-use crate::core::{RowRef, Schema, parse_schema};
+use crate::core::{RowRef, Schema};
 use crate::error::{Error, Result};
 use crate::format::Decoder;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileSourceConfig {
     pub path: String,
+    pub format: FormatConfig,
 }
 
 #[typetag::serde(name = "file")]
@@ -24,16 +25,11 @@ impl SourceConfig for FileSourceConfig {
         Ok(())
     }
 
-    fn build(&self, name: &str, outer: &SourceOuter) -> Result<Box<dyn SourceProvider>> {
-        let schema = parse_schema(&outer.schema)?;
-        let format = outer
-            .format
-            .clone()
-            .ok_or_else(|| Error::message(format!("file source '{name}' is missing format")))?;
+    fn build(&self, name: &str, schema: Schema) -> Result<Box<dyn SourceProvider>> {
         Ok(Box::new(FileSourceProvider {
             name: name.to_string(),
             schema,
-            format,
+            format: self.format.clone(),
             path: PathBuf::from(&self.path),
         }))
     }

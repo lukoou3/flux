@@ -1,25 +1,22 @@
 use serde::{Deserialize, Serialize};
 
-use crate::config::{FormatConfig, SinkConfig, SinkOuter, SinkProvider};
+use crate::config::{FormatConfig, SinkConfig, SinkProvider};
 use crate::connector::Sink;
 use crate::core::{Row, Schema};
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::format::Encoder;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct PrintSinkConfig {}
+pub struct PrintSinkConfig {
+    pub format: FormatConfig,
+}
 
 #[typetag::serde(name = "print")]
 impl SinkConfig for PrintSinkConfig {
-    fn build(&self, name: &str, outer: &SinkOuter, input_schema: Schema) -> Result<Box<dyn SinkProvider>> {
-        let format = outer
-            .format
-            .clone()
-            .ok_or_else(|| Error::message(format!("print sink '{name}' is missing format")))?;
+    fn build(&self, name: &str, input_schema: Schema) -> Result<Box<dyn SinkProvider>> {
         Ok(Box::new(PrintSinkProvider {
             name: name.to_string(),
-            inputs: outer.inputs.clone(),
-            format,
+            format: self.format.clone(),
             input_schema,
         }))
     }
@@ -28,7 +25,6 @@ impl SinkConfig for PrintSinkConfig {
 #[derive(Clone, Debug)]
 pub struct PrintSinkProvider {
     pub name: String,
-    pub inputs: Vec<String>,
     pub format: FormatConfig,
     pub input_schema: Schema,
 }

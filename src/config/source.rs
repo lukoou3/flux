@@ -3,7 +3,6 @@ use std::fmt::Debug;
 use dyn_clone::DynClone;
 use serde::{Deserialize, Serialize};
 
-use crate::config::FormatConfig;
 use crate::connector::Source;
 use crate::core::Schema;
 use crate::error::Result;
@@ -11,8 +10,6 @@ use crate::error::Result;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SourceOuter {
     pub schema: String,
-    #[serde(default)]
-    pub format: Option<FormatConfig>,
     #[serde(flatten)]
     pub inner: BoxedSourceConfig,
 }
@@ -25,7 +22,7 @@ pub trait SourceConfig: DynClone + Debug + Send + Sync {
         Ok(())
     }
 
-    fn build(&self, name: &str, outer: &SourceOuter) -> Result<Box<dyn SourceProvider>>;
+    fn build(&self, name: &str, schema: Schema) -> Result<Box<dyn SourceProvider>>;
 }
 
 dyn_clone::clone_trait_object!(SourceConfig);

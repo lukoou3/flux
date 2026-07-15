@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::config::{AppConfig, ApplicationConfig};
-use crate::core::Schema;
+use crate::core::{Schema, parse_schema};
 use crate::error::{Error, Result};
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -218,7 +218,7 @@ impl<'a> GraphBuilder<'a> {
             .ok_or_else(|| Error::message(format!("sink '{sink_id}' is not defined")))?;
         let (input_schema, input_edges) = self.build_input_streams("sink", sink_id.as_str(), &sink.inputs)?;
 
-        let provider = sink.inner.build(sink_id.as_str(), sink, input_schema)?;
+        let provider = sink.inner.build(sink_id.as_str(), input_schema)?;
         self.add_node(GraphNode {
             id: sink_id.clone(),
             parallelism: sink.parallelism.unwrap_or(self.config.application.parallelism),
@@ -241,7 +241,8 @@ impl<'a> GraphBuilder<'a> {
             .sources
             .get(source_id.as_str())
             .ok_or_else(|| Error::message(format!("source '{source_id}' is not defined")))?;
-        let provider = source.inner.build(source_id.as_str(), source)?;
+        let schema = parse_schema(&source.schema)?;
+        let provider = source.inner.build(source_id.as_str(), schema)?;
         self.add_node(GraphNode {
             id: source_id.clone(),
             parallelism: self.config.application.parallelism,
