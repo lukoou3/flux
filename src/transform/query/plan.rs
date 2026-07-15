@@ -121,6 +121,67 @@ mod tests {
     }
 
     #[test]
+    fn expression_root_runs_string_case_substring_trim_and_replace() {
+        let schema = parse_schema("name string, raw string").unwrap();
+        let plan = QueryPlan::compile(
+            "select lower(name) as lower_name, upper(name) as upper_name, substring(name, 2, 3) as mid, trim(raw) as clean, replace(name, 'i', 'I') as replaced from tbl",
+            &schema,
+        )
+        .unwrap();
+        assert_eq!(
+            plan.output_schema().to_string(),
+            "lower_name string, upper_name string, mid string, clean string, replaced string"
+        );
+
+        let mut transform = plan.create_transform().unwrap();
+        let input = GenericRow::new(vec![Value::string("Alice"), Value::string("  ok  ")]);
+        let mut collector = TestCollector::default();
+
+        transform.process(RowView::borrowed(&input), &mut collector).unwrap();
+
+        let output = collector.row.unwrap();
+        assert_eq!(output.get_string(0).unwrap(), "alice");
+        assert_eq!(output.get_string(1).unwrap(), "ALICE");
+        assert_eq!(output.get_string(2).unwrap(), "lic");
+        assert_eq!(output.get_string(3).unwrap(), "ok");
+        assert_eq!(output.get_string(4).unwrap(), "AlIce");
+    }
+
+    #[test]
+    fn expression_root_runs_concat_split_and_split_part() {
+        let schema = parse_schema("first string, middle string, last string, path string").unwrap();
+        let plan = QueryPlan::compile(
+            "select concat(first, last) as full1, concat_ws('-', first, middle, last) as full2, split(path, '/') as parts, split_part(path, '/', 2) as part from tbl",
+            &schema,
+        )
+        .unwrap();
+        assert_eq!(
+            plan.output_schema().to_string(),
+            "full1 string, full2 string, parts array<string>, part string"
+        );
+
+        let mut transform = plan.create_transform().unwrap();
+        let input = GenericRow::new(vec![
+            Value::string("a"),
+            Value::string("b"),
+            Value::string("c"),
+            Value::string("aa/bb/cc"),
+        ]);
+        let mut collector = TestCollector::default();
+
+        transform.process(RowView::borrowed(&input), &mut collector).unwrap();
+
+        let output = collector.row.unwrap();
+        assert_eq!(output.get_string(0).unwrap(), "ac");
+        assert_eq!(output.get_string(1).unwrap(), "a-b-c");
+        assert_eq!(
+            output.get_array(2).unwrap(),
+            &[Value::string("aa"), Value::string("bb"), Value::string("cc")]
+        );
+        assert_eq!(output.get_string(3).unwrap(), "bb");
+    }
+
+    #[test]
     fn expression_root_runs_cast_alias_function() {
         let schema = parse_schema("id string").unwrap();
         let expression = crate::core::sql_utils::parse_expr("int(id)", &schema).unwrap();

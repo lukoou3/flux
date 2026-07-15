@@ -48,3 +48,32 @@ pub trait BinaryExpr: PhysicalExpr {
 
     fn null_safe_eval(&self, left: Value, right: Value) -> Result<Value>;
 }
+
+pub trait TernaryExpr: PhysicalExpr {
+    fn child1(&self) -> &dyn PhysicalExpr;
+
+    fn child2(&self) -> &dyn PhysicalExpr;
+
+    fn child3(&self) -> &dyn PhysicalExpr;
+
+    fn eval_ternary(&self, input: &dyn Row) -> Result<Value> {
+        let value1 = self.child1().eval(input)?;
+        if value1.is_null() {
+            return Ok(Value::Null);
+        }
+
+        let value2 = self.child2().eval(input)?;
+        if value2.is_null() {
+            return Ok(Value::Null);
+        }
+
+        let value3 = self.child3().eval(input)?;
+        if value3.is_null() {
+            return Ok(Value::Null);
+        }
+
+        self.null_safe_eval(value1, value2, value3)
+    }
+
+    fn null_safe_eval(&self, value1: Value, value2: Value, value3: Value) -> Result<Value>;
+}
