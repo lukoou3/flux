@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::fmt::Debug;
 
 use crate::core::analysis::lookup_function;
-use crate::core::expr::{Alias, AttributeReference, Expr};
+use crate::core::expr::{Alias, AttributeReference, Expr, GetArrayItem, GetStructField, Literal};
 use crate::core::logical_plan::{Aggregate, Expression, LogicalPlan, Project, RelationPlaceholder};
 use crate::core::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
+use crate::core::{DataType, Value};
 use crate::error::{Error, Result};
 
 pub trait AnalyzerRule: Debug {
@@ -181,12 +182,17 @@ fn resolve_expr(expr: Expr, dict: &AttributeMap, qualified: &QualifiedAttributeM
             let (candidates, nested_fields) = match_qualifier_parts(&name_parts, dict, qualified);
             match candidates.as_slice() {
                 [] => Ok(Transformed::no(Expr::UnresolvedAttribute(name_parts))),
-                [attribute] if nested_fields.is_empty() => Ok(Transformed::yes(Expr::AttributeReference(attribute.clone()))),
-                [attribute] => Err(Error::message(format!(
-                    "nested field access is not supported yet: {}.{}",
-                    attribute.name,
-                    nested_fields.join(".")
-                ))),
+                [attribute] => {
+                    let mut expr = Expr::AttributeReference(attribute.clone());
+                    let alias = nested_fields.last().cloned();
+                    for nested_field in nested_fields {
+                        expr = extract_value(expr, Expr::string_lit(nested_field))?;
+                    }
+                    if let Some(alias) = alias {
+                        expr = expr.alias(alias);
+                    }
+                    Ok(Transformed::yes(expr))
+                }
                 _ => {
                     let names = candidates
                         .iter()
@@ -206,9 +212,45 @@ fn resolve_expr(expr: Expr, dict: &AttributeMap, qualified: &QualifiedAttributeM
                 }
             }
         }
+        Expr::UnresolvedExtractValue(extract) if extract.child.resolved() => {
+            extract_value(*extract.child, *extract.extraction).map(Transformed::yes)
+        }
         expr if expr.resolved() => Ok(Transformed::no(expr)),
         expr => Ok(Transformed::no(expr)),
     })
+}
+
+fn extract_value(child: Expr, extraction: Expr) -> Result<Expr> {
+    match child.data_type() {
+        Some(DataType::Array(_)) => Ok(Expr::ScalarFunction(Box::new(GetArrayItem::new(child, extraction)?))),
+        Some(DataType::Struct(fields)) => match &extraction {
+            Expr::Literal(Literal {
+                value: Value::String(value),
+                data_type: DataType::String,
+            }) => {
+                let field_name = value.as_str();
+                let Some(ordinal) = fields.iter().position(|field| field.name == field_name) else {
+                    return Err(Error::message(format!(
+                        "cannot find field '{field_name}' in {}",
+                        child.data_type().unwrap()
+                    )));
+                };
+                Ok(Expr::ScalarFunction(Box::new(GetStructField::new(child, ordinal)?)))
+            }
+            _ => Err(Error::message(format!(
+                "struct field name should be string literal, but got {}",
+                extraction.sql()
+            ))),
+        },
+        Some(data_type) => Err(Error::message(format!(
+            "cannot extract value from expression '{}' of type {data_type}",
+            child.sql()
+        ))),
+        None => Ok(Expr::UnresolvedExtractValue(crate::core::expr::UnresolvedExtractValue::new(
+            Box::new(child),
+            Box::new(extraction),
+        ))),
+    }
 }
 
 fn match_qualifier_parts(
@@ -314,7 +356,7 @@ fn assign_aliases(exprs: Vec<Expr>) -> Result<Vec<Expr>> {
                         expr @ (Expr::Alias(_) | Expr::AttributeReference(_) | Expr::UnresolvedAttribute(_)) => expr,
                         expr if !expr.resolved() => Expr::UnresolvedAlias(Box::new(expr)),
                         expr => {
-                            let name = expr.sql();
+                            let name = default_alias_name(&expr).unwrap_or_else(|| expr.sql());
                             Expr::Alias(Alias::new(expr, name))
                         }
                     },
@@ -325,4 +367,18 @@ fn assign_aliases(exprs: Vec<Expr>) -> Result<Vec<Expr>> {
             .map(|transformed| transformed.data)
         })
         .collect()
+}
+
+fn default_alias_name(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::ScalarFunction(function) => function
+            .as_any()
+            .downcast_ref::<GetStructField>()
+            .map(|function| function.field_name().to_string()),
+        Expr::Cast(crate::core::expr::Cast { child, .. }) => match child.as_ref() {
+            Expr::Alias(Alias { name, .. }) | Expr::AttributeReference(AttributeReference { name, .. }) => Some(name.clone()),
+            child => default_alias_name(child),
+        },
+        _ => None,
+    }
 }

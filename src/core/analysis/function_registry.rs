@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, RwLock};
 
 use crate::core::DataType;
-use crate::core::expr::{Expr, Length};
+use crate::core::expr::{Expr, GetArrayItem, GetStructField, Length};
 use crate::error::{Error, Result};
 
 type FunctionBuilder = dyn Fn(Vec<Expr>) -> Result<Expr> + Send + Sync;
@@ -80,6 +80,8 @@ fn builtin_function_registry() -> FunctionRegistry {
     register_functions!(
         registry,
         "length" | "char_length" | "character_length" => Length::try_new,
+        "get_struct_field" => GetStructField::try_new,
+        "get_array_item" => GetArrayItem::try_new,
     );
 
     register_cast_aliases!(

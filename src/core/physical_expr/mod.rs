@@ -1,6 +1,7 @@
 mod attribute;
 mod binary;
 mod cast;
+mod complex_type_extractor;
 mod literal;
 mod null;
 mod physical_expr;
@@ -15,6 +16,7 @@ mod tests;
 pub use attribute::*;
 pub use binary::*;
 pub use cast::*;
+pub use complex_type_extractor::*;
 pub use literal::*;
 pub use null::*;
 pub use physical_expr::*;

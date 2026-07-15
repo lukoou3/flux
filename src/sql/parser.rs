@@ -4,7 +4,7 @@ use pest::iterators::{Pair, Pairs};
 use pest_derive::Parser;
 use std::sync::Arc;
 
-use crate::core::expr::{Expr, Operator};
+use crate::core::expr::{Expr, Operator, UnresolvedExtractValue};
 use crate::core::logical_plan::{Filter, LogicalPlan, Project, SubqueryAlias};
 use crate::core::{DataType, Field};
 use crate::error::{Error, Result};
@@ -277,6 +277,11 @@ fn parse_primary_expression(pair: Pair<Rule>) -> Result<Ast> {
     let mut pairs = pair.into_inner();
     let mut expr = parse_expression(next_pair(&mut pairs, "primary expression")?)?;
     for part in pairs {
+        let part = if matches!(part.as_rule(), Rule::primary_suffix) {
+            only_child(part, "primary suffix")?
+        } else {
+            part
+        };
         match part.as_rule() {
             Rule::dereference_op => {
                 let name = parse_identifier(only_child(part, "dereference operator")?)?.to_string();
@@ -286,9 +291,16 @@ fn parse_primary_expression(pair: Pair<Rule>) -> Result<Ast> {
                         expr = Expr::UnresolvedAttribute(parts);
                     }
                     _ => {
-                        return Err(Error::message("dereference is only supported on unresolved attributes for now"));
+                        expr = Expr::UnresolvedExtractValue(UnresolvedExtractValue::new(
+                            Box::new(expr),
+                            Box::new(Expr::string_lit(name)),
+                        ))
                     }
                 }
+            }
+            Rule::subscript_op => {
+                let extraction = parse_expression(only_child(part, "subscript operator")?)?;
+                expr = Expr::UnresolvedExtractValue(UnresolvedExtractValue::new(Box::new(expr), Box::new(extraction)));
             }
             _ => return Err(Error::message(format!("unsupported primary suffix {:?}", part.as_rule()))),
         }
@@ -565,6 +577,12 @@ mod tests {
     fn parse_function_and_cast() {
         let expr = parse_expr("cast(substr(name, 1, 2) as string)").unwrap();
         assert!(matches!(expr, Expr::Cast(_)));
+    }
+
+    #[test]
+    fn parse_subscript_expression() {
+        let expr = parse_expr("tags[0]").unwrap();
+        assert!(matches!(expr, Expr::UnresolvedExtractValue(_)));
     }
 
     #[test]

@@ -8,10 +8,12 @@ use crate::core::tree_node::{Transformed, TreeNode};
 use crate::core::{DataType, Value};
 use crate::error::{Error, Result};
 
+mod complex_type_extractor;
 mod scalar_function;
 mod string;
 mod tree_node;
 
+pub use complex_type_extractor::*;
 pub use scalar_function::*;
 pub use string::*;
 

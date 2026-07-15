@@ -125,7 +125,7 @@ mod tests {
         let schema = parse_schema("id string").unwrap();
         let expression = crate::core::sql_utils::parse_expr("int(id)", &schema).unwrap();
         let plan = QueryPlan::from_plan(LogicalPlan::Expression(expression)).unwrap();
-        assert_eq!(plan.output_schema().to_string(), "cast(`id` as int) int");
+        assert_eq!(plan.output_schema().to_string(), "id int");
 
         let mut transform = plan.create_transform().unwrap();
         let input = GenericRow::new(vec![Value::string("42")]);
@@ -135,6 +135,26 @@ mod tests {
 
         let output = collector.row.unwrap();
         assert_eq!(output.get_int(0).unwrap(), 42);
+    }
+
+    #[test]
+    fn expression_root_runs_complex_type_extractors() {
+        let schema = parse_schema("profile struct<age:int,name:string>, tags array<string>").unwrap();
+        let plan = QueryPlan::compile("select profile.name, tags[1] as tag from tbl", &schema).unwrap();
+        assert_eq!(plan.output_schema().to_string(), "name string, tag string");
+
+        let mut transform = plan.create_transform().unwrap();
+        let input = GenericRow::new(vec![
+            Value::struct_from_values(vec![Value::int(20), Value::string("Alice")]),
+            Value::array(vec![Value::string("red"), Value::string("blue")]),
+        ]);
+        let mut collector = TestCollector::default();
+
+        transform.process(RowView::borrowed(&input), &mut collector).unwrap();
+
+        let output = collector.row.unwrap();
+        assert_eq!(output.get_string(0).unwrap(), "Alice");
+        assert_eq!(output.get_string(1).unwrap(), "blue");
     }
 
     #[test]

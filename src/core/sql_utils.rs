@@ -118,4 +118,31 @@ mod tests {
 
         assert_eq!(expression.expr.data_type(), Some(&crate::core::DataType::Long));
     }
+
+    #[test]
+    fn analyze_struct_field_access() {
+        let schema = parse_schema("profile struct<age:int,name:string>").unwrap();
+        let expression = parse_expr("profile.name", &schema).unwrap();
+
+        assert_eq!(expression.expr.to_attribute().unwrap().name, "name");
+        assert_eq!(expression.expr.data_type(), Some(&crate::core::DataType::String));
+    }
+
+    #[test]
+    fn analyze_cast_struct_field_keeps_field_alias() {
+        let schema = parse_schema("profile struct<age:int,name:string>").unwrap();
+        let expression = parse_expr("cast(profile.name as string)", &schema).unwrap();
+
+        assert_eq!(expression.expr.to_attribute().unwrap().name, "name");
+        assert_eq!(expression.expr.data_type(), Some(&crate::core::DataType::String));
+    }
+
+    #[test]
+    fn analyze_array_item_access() {
+        let schema = parse_schema("tags array<string>").unwrap();
+        let expression = parse_expr("tags[0]", &schema).unwrap();
+
+        assert_eq!(expression.expr.to_attribute().unwrap().name, "`tags`[0]");
+        assert_eq!(expression.expr.data_type(), Some(&crate::core::DataType::String));
+    }
 }

@@ -47,7 +47,8 @@ add_sub_expression = { mul_div_expression ~ ((PLUS | MINUS) ~ mul_div_expression
 mul_div_expression = { unary_expression ~ ((ASTERISK | SLASH | PERCENT) ~ unary_expression)* }
 unary_expression = { (MINUS | PLUS)? ~ primary_expression }
 
-primary_expression = { atomic_expression ~ dereference_op* }
+primary_expression = { atomic_expression ~ primary_suffix* }
+primary_suffix = { dereference_op | subscript_op }
 atomic_expression = {
     cast
     | function_call
@@ -63,6 +64,7 @@ star = {
 }
 column_reference = { identifier }
 dereference_op = { "." ~ identifier }
+subscript_op = { "[" ~ expression ~ "]" }
 
 function_call = {
     identifier ~ function_args
