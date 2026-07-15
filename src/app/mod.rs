@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use crate::config;
 use crate::core::parse_schema;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::logging::setup_logging;
 use crate::runtime::{ChainGraph, Graph, run_chained};
 
@@ -41,22 +41,7 @@ pub fn run() -> Result<()> {
         println!("{line}");
     }
 
-    maybe_run_chained(&graph)
-}
-
-fn maybe_run_chained(graph: &Graph) -> Result<()> {
-    match run_chained(graph) {
-        Ok(()) => Ok(()),
-        Err(Error::Message(message)) if message.contains("runtime is not implemented yet") => {
-            println!("execution skipped: {message}");
-            Ok(())
-        }
-        Err(Error::Message(message)) if message.contains("chain runner currently") => {
-            println!("execution skipped: {message}");
-            Ok(())
-        }
-        Err(err) => Err(err),
-    }
+    run_chained(&graph)
 }
 
 fn config_path_from_args() -> Option<PathBuf> {
