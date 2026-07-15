@@ -1,22 +1,123 @@
 use crate::core::DataType;
 use crate::core::analysis::AnalyzerRule;
-use crate::core::expr::{BinaryOperator, Expr, In, Like, Operator};
+use crate::core::expr::{BinaryOperator, ExpectedInputType, Expr, In, Like, Operator};
 use crate::core::logical_plan::LogicalPlan;
 use crate::core::tree_node::Transformed;
 use crate::error::Result;
 
 pub fn type_coercion_rules() -> Vec<Box<dyn AnalyzerRule>> {
-    vec![Box::new(TypeCoercion)]
+    vec![
+        Box::new(InConversion),
+        Box::new(PromoteStrings),
+        Box::new(FunctionArgumentConversion),
+        Box::new(ImplicitTypeCasts),
+    ]
 }
 
 #[derive(Debug)]
-pub struct TypeCoercion;
+pub struct InConversion;
 
-impl AnalyzerRule for TypeCoercion {
+impl AnalyzerRule for InConversion {
     fn analyze(&self, plan: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
         plan.transform_up_expressions(|expr| match expr {
-            Expr::BinaryOperator(BinaryOperator { left, op, right }) => coerce_binary(*left, op, *right),
+            expr if !expr.children_resolved() => Ok(Transformed::no(expr)),
             Expr::In(In { value, list }) => coerce_in(*value, list),
+            expr => Ok(Transformed::no(expr)),
+        })
+    }
+
+    fn name(&self) -> &str {
+        "InConversion"
+    }
+}
+
+#[derive(Debug)]
+pub struct PromoteStrings;
+
+impl AnalyzerRule for PromoteStrings {
+    fn analyze(&self, plan: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
+        plan.transform_up_expressions(|expr| match expr {
+            expr if !expr.children_resolved() => Ok(Transformed::no(expr)),
+            Expr::BinaryOperator(BinaryOperator { left, op, right })
+                if comparison_operator(op)
+                    && find_common_type_for_binary_comparison(left.data_type(), right.data_type()).is_some() =>
+            {
+                let common_type = find_common_type_for_binary_comparison(left.data_type(), right.data_type())
+                    .expect("checked common comparison type");
+                Ok(Transformed::yes(Expr::BinaryOperator(BinaryOperator::new(
+                    Box::new(cast_if_not_same_type(*left, &common_type)),
+                    op,
+                    Box::new(cast_if_not_same_type(*right, &common_type)),
+                ))))
+            }
+            expr => Ok(Transformed::no(expr)),
+        })
+    }
+
+    fn name(&self) -> &str {
+        "PromoteStrings"
+    }
+}
+
+#[derive(Debug)]
+pub struct FunctionArgumentConversion;
+
+impl AnalyzerRule for FunctionArgumentConversion {
+    fn analyze(&self, plan: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
+        plan.transform_up_expressions(|expr| match expr {
+            expr if !expr.children_resolved() => Ok(Transformed::no(expr)),
+            Expr::ScalarFunction(function) => {
+                let Some(expected_types) = function.expected_input_types() else {
+                    return Ok(Transformed::no(Expr::ScalarFunction(function)));
+                };
+
+                let args = function.args().into_iter().cloned().collect::<Vec<_>>();
+                if args.len() != expected_types.len() {
+                    return Ok(Transformed::no(Expr::ScalarFunction(function)));
+                }
+
+                let mut changed = false;
+                let mut new_args = Vec::with_capacity(args.len());
+                for (arg, expected_type) in args.into_iter().zip(expected_types.into_iter()) {
+                    let Some(data_type) = arg.data_type().cloned() else {
+                        new_args.push(arg);
+                        continue;
+                    };
+                    if expected_type.accepts_type(&data_type) {
+                        new_args.push(arg);
+                    } else if let Some(target_type) = implicit_cast(&data_type, &expected_type) {
+                        changed |= data_type != target_type;
+                        new_args.push(cast_if_not_same_type(arg, &target_type));
+                    } else {
+                        new_args.push(arg);
+                    }
+                }
+
+                if changed {
+                    function
+                        .rewrite_args(new_args)
+                        .map(|function| Transformed::yes(Expr::ScalarFunction(function)))
+                } else {
+                    Ok(Transformed::no(Expr::ScalarFunction(function)))
+                }
+            }
+            expr => Ok(Transformed::no(expr)),
+        })
+    }
+
+    fn name(&self) -> &str {
+        "FunctionArgumentConversion"
+    }
+}
+
+#[derive(Debug)]
+pub struct ImplicitTypeCasts;
+
+impl AnalyzerRule for ImplicitTypeCasts {
+    fn analyze(&self, plan: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
+        plan.transform_up_expressions(|expr| match expr {
+            expr if !expr.children_resolved() => Ok(Transformed::no(expr)),
+            Expr::BinaryOperator(BinaryOperator { left, op, right }) => coerce_binary(*left, op, *right),
             Expr::Like(Like { expr, pattern }) => coerce_like(*expr, *pattern, false),
             Expr::RLike(Like { expr, pattern }) => coerce_like(*expr, *pattern, true),
             expr => Ok(Transformed::no(expr)),
@@ -24,86 +125,99 @@ impl AnalyzerRule for TypeCoercion {
     }
 
     fn name(&self) -> &str {
-        "TypeCoercion"
+        "ImplicitTypeCasts"
     }
 }
 
 fn coerce_binary(left: Expr, op: Operator, right: Expr) -> Result<Transformed<Expr>> {
     let Some(left_type) = left.data_type().cloned() else {
-        return Ok(Transformed::no(Expr::BinaryOperator(BinaryOperator::new(
-            Box::new(left),
-            op,
-            Box::new(right),
-        ))));
+        return Ok(Transformed::no(binary_expr(left, op, right)));
     };
     let Some(right_type) = right.data_type().cloned() else {
-        return Ok(Transformed::no(Expr::BinaryOperator(BinaryOperator::new(
-            Box::new(left),
-            op,
-            Box::new(right),
-        ))));
+        return Ok(Transformed::no(binary_expr(left, op, right)));
     };
 
-    let target = match op {
-        Operator::And | Operator::Or => None,
-        Operator::BitAnd | Operator::BitOr | Operator::BitXor => common_integral_type(&left_type, &right_type),
-        Operator::BitShiftLeft | Operator::BitShiftRight | Operator::BitShiftRightUnsigned => {
-            let left_target = if left_type.is_integral() {
-                left_type.clone()
-            } else {
-                DataType::Long
-            };
-            let right_target = DataType::Int;
-            let new_left = cast_if_needed(left, &left_type, &left_target);
-            let new_right = cast_if_needed(right, &right_type, &right_target);
-            return Ok(Transformed::new_transformed(
-                Expr::BinaryOperator(BinaryOperator::new(Box::new(new_left), op, Box::new(new_right))),
-                left_type != left_target || right_type != right_target,
-            ));
+    if shift_operator(op) {
+        let left_target = if left_type.is_integral() {
+            left_type.clone()
+        } else {
+            DataType::Long
+        };
+        let right_target = DataType::Int;
+        return Ok(Transformed::new_transformed(
+            binary_expr(cast_if_not_same_type(left, &left_target), op, cast_if_not_same_type(right, &right_target)),
+            left_type != left_target || right_type != right_target,
+        ));
+    }
+
+    if op == Operator::Divide && left_type == right_type && left_type != DataType::Long && left_type != DataType::Double {
+        let common_type = if left_type == DataType::Float {
+            DataType::Double
+        } else {
+            DataType::Long
+        };
+        return Ok(Transformed::yes(binary_expr(
+            cast_if_not_same_type(left, &common_type),
+            op,
+            cast_if_not_same_type(right, &common_type),
+        )));
+    }
+
+    if left_type == right_type {
+        return Ok(Transformed::no(binary_expr(left, op, right)));
+    }
+
+    let Some(common_type) = find_tightest_common_type(left_type.clone(), right_type.clone()) else {
+        return Ok(Transformed::no(binary_expr(left, op, right)));
+    };
+
+    let should_cast = match op {
+        Operator::Plus | Operator::Minus | Operator::Multiply | Operator::Divide | Operator::Modulo => common_type.is_numeric(),
+        Operator::BitAnd | Operator::BitOr | Operator::BitXor => common_type.is_integral(),
+        Operator::Eq | Operator::NotEq | Operator::Lt | Operator::LtEq | Operator::Gt | Operator::GtEq => {
+            common_type.is_numeric() || common_type == DataType::String
         }
-        Operator::Divide => common_type(&left_type, &right_type).map(|data_type| match data_type {
-            DataType::Int => DataType::Long,
-            DataType::Float => DataType::Double,
-            data_type => data_type,
-        }),
-        _ => common_type(&left_type, &right_type),
+        Operator::And | Operator::Or => common_type == DataType::Boolean,
+        Operator::BitShiftLeft | Operator::BitShiftRight | Operator::BitShiftRightUnsigned => false,
     };
 
-    let Some(target) = target else {
-        return Ok(Transformed::no(Expr::BinaryOperator(BinaryOperator::new(
-            Box::new(left),
+    if should_cast {
+        Ok(Transformed::yes(binary_expr(
+            cast_if_not_same_type(left, &common_type),
             op,
-            Box::new(right),
-        ))));
-    };
-
-    let new_left = cast_if_needed(left, &left_type, &target);
-    let new_right = cast_if_needed(right, &right_type, &target);
-    Ok(Transformed::new_transformed(
-        Expr::BinaryOperator(BinaryOperator::new(Box::new(new_left), op, Box::new(new_right))),
-        left_type != target || right_type != target,
-    ))
+            cast_if_not_same_type(right, &common_type),
+        )))
+    } else {
+        Ok(Transformed::no(binary_expr(left, op, right)))
+    }
 }
 
 fn coerce_in(value: Expr, list: Vec<Expr>) -> Result<Transformed<Expr>> {
+    let mut types = Vec::with_capacity(list.len() + 1);
     let Some(value_type) = value.data_type().cloned() else {
         return Ok(Transformed::no(Expr::In(In::new(Box::new(value), list))));
     };
+    types.push(value_type.clone());
+    for expr in &list {
+        let Some(data_type) = expr.data_type().cloned() else {
+            return Ok(Transformed::no(Expr::In(In::new(Box::new(value), list))));
+        };
+        types.push(data_type);
+    }
 
-    let mut changed = false;
-    let list = list
-        .into_iter()
-        .map(|expr| {
-            if let Some(data_type) = expr.data_type().cloned() {
-                let target = common_type(&value_type, &data_type).unwrap_or_else(|| value_type.clone());
-                changed |= data_type != target;
-                cast_if_needed(expr, &data_type, &target)
-            } else {
-                expr
-            }
-        })
-        .collect();
-    Ok(Transformed::new_transformed(Expr::In(In::new(Box::new(value), list)), changed))
+    if types.iter().all(|data_type| data_type == &value_type) {
+        return Ok(Transformed::no(Expr::In(In::new(Box::new(value), list))));
+    }
+
+    match find_wider_common_type(types) {
+        Some(common_type) => Ok(Transformed::yes(Expr::In(In::new(
+            Box::new(cast_if_not_same_type(value, &common_type)),
+            list.into_iter()
+                .map(|expr| cast_if_not_same_type(expr, &common_type))
+                .collect(),
+        )))),
+        None => Ok(Transformed::no(Expr::In(In::new(Box::new(value), list)))),
+    }
 }
 
 fn coerce_like(expr: Expr, pattern: Expr, regex: bool) -> Result<Transformed<Expr>> {
@@ -111,11 +225,21 @@ fn coerce_like(expr: Expr, pattern: Expr, regex: bool) -> Result<Transformed<Exp
     let pattern_type = pattern.data_type().cloned();
     let new_expr = expr_type
         .as_ref()
-        .map(|data_type| cast_if_needed(expr.clone(), data_type, &DataType::String))
+        .map(|data_type| {
+            cast_if_not_same_type(
+                expr.clone(),
+                &implicit_cast(data_type, &ExpectedInputType::Type(DataType::String)).unwrap_or(DataType::String),
+            )
+        })
         .unwrap_or_else(|| expr.clone());
     let new_pattern = pattern_type
         .as_ref()
-        .map(|data_type| cast_if_needed(pattern.clone(), data_type, &DataType::String))
+        .map(|data_type| {
+            cast_if_not_same_type(
+                pattern.clone(),
+                &implicit_cast(data_type, &ExpectedInputType::Type(DataType::String)).unwrap_or(DataType::String),
+            )
+        })
         .unwrap_or_else(|| pattern.clone());
     let changed = expr_type.is_some_and(|data_type| data_type != DataType::String)
         || pattern_type.is_some_and(|data_type| data_type != DataType::String);
@@ -126,50 +250,102 @@ fn coerce_like(expr: Expr, pattern: Expr, regex: bool) -> Result<Transformed<Exp
     ))
 }
 
-fn common_type(left: &DataType, right: &DataType) -> Option<DataType> {
-    if left == right {
-        Some(left.clone())
-    } else if *left == DataType::Null {
-        Some(right.clone())
-    } else if *right == DataType::Null {
-        Some(left.clone())
-    } else if left.is_numeric() && right.is_numeric() {
-        common_numeric_type(left, right)
-    } else {
-        None
-    }
-}
-
-fn common_integral_type(left: &DataType, right: &DataType) -> Option<DataType> {
-    if left == right && left.is_integral() {
-        Some(left.clone())
-    } else if *left == DataType::Null && right.is_integral() {
-        Some(right.clone())
-    } else if *right == DataType::Null && left.is_integral() {
-        Some(left.clone())
-    } else if left.is_integral() && right.is_integral() {
-        Some(DataType::Long)
-    } else {
-        None
-    }
-}
-
-fn common_numeric_type(left: &DataType, right: &DataType) -> Option<DataType> {
-    let rank = |data_type: &DataType| match data_type {
-        DataType::Int => Some(0),
-        DataType::Long => Some(1),
-        DataType::Float => Some(2),
-        DataType::Double => Some(3),
+fn find_tightest_common_type(left: DataType, right: DataType) -> Option<DataType> {
+    match (left, right) {
+        (left, right) if left == right => Some(left),
+        (left, DataType::Null) => Some(left),
+        (DataType::Null, right) => Some(right),
+        (left, right) if left.is_numeric() && right.is_numeric() => NUMERIC_PRECEDENCE
+            .iter()
+            .rfind(|data_type| **data_type == left || **data_type == right)
+            .cloned(),
         _ => None,
-    };
-    match rank(left)?.max(rank(right)?) {
-        0 => Some(DataType::Int),
-        1 => Some(DataType::Long),
-        2 => Some(DataType::Float),
-        _ => Some(DataType::Double),
     }
 }
 
-fn cast_if_needed(expr: Expr, from: &DataType, to: &DataType) -> Expr {
-    if from == to { expr } else { expr.cast(to.clone()) }
+static NUMERIC_PRECEDENCE: [DataType; 4] = [DataType::Int, DataType::Long, DataType::Float, DataType::Double];
+
+fn find_common_type_for_binary_comparison(left: Option<&DataType>, right: Option<&DataType>) -> Option<DataType> {
+    match (left?, right?) {
+        (DataType::String, DataType::Null) | (DataType::Null, DataType::String) => Some(DataType::String),
+        (DataType::String, right) if right.is_atomic() && right != &DataType::String => Some(DataType::String),
+        (left, DataType::String) if left.is_atomic() && left != &DataType::String => Some(DataType::String),
+        _ => None,
+    }
+}
+
+fn find_wider_common_type(types: Vec<DataType>) -> Option<DataType> {
+    let (string_types, non_string_types): (Vec<_>, Vec<_>) = types.into_iter().partition(has_string_type);
+    string_types
+        .into_iter()
+        .chain(non_string_types)
+        .fold(Some(DataType::Null), |result, current| {
+            result.and_then(|data_type| find_wider_type_for_two(data_type, current))
+        })
+}
+
+fn find_wider_type_for_two(left: DataType, right: DataType) -> Option<DataType> {
+    find_tightest_common_type(left.clone(), right.clone()).or_else(|| string_promotion(&left, &right))
+}
+
+fn string_promotion(left: &DataType, right: &DataType) -> Option<DataType> {
+    match (left, right) {
+        (DataType::String, right) if right.is_atomic() && right != &DataType::Binary && right != &DataType::Boolean => {
+            Some(DataType::String)
+        }
+        (left, DataType::String) if left.is_atomic() && left != &DataType::Binary && left != &DataType::Boolean => {
+            Some(DataType::String)
+        }
+        _ => None,
+    }
+}
+
+fn has_string_type(data_type: &DataType) -> bool {
+    match data_type {
+        DataType::String => true,
+        DataType::Array(element_type) => has_string_type(element_type),
+        _ => false,
+    }
+}
+
+fn implicit_cast(input_type: &DataType, expected_type: &ExpectedInputType) -> Option<DataType> {
+    match (input_type, expected_type) {
+        (input_type, expected_type) if expected_type.accepts_type(input_type) => Some(input_type.clone()),
+        (DataType::Null, expected_type) => Some(expected_type.default_concrete_type()),
+        (DataType::String, ExpectedInputType::Numeric) => Some(DataType::Double),
+        (input_type, expected_type) if input_type.is_numeric() && expected_type.is_numeric() => {
+            Some(expected_type.default_concrete_type())
+        }
+        (DataType::String, expected_type) if expected_type.is_numeric() => Some(expected_type.default_concrete_type()),
+        (DataType::String, ExpectedInputType::Type(DataType::Date)) => Some(DataType::Date),
+        (DataType::String, ExpectedInputType::Type(DataType::Timestamp)) => Some(DataType::Timestamp),
+        (DataType::String, ExpectedInputType::Type(DataType::Binary)) => Some(DataType::Binary),
+        (input_type, ExpectedInputType::Type(DataType::String)) if input_type.is_atomic() => Some(DataType::String),
+        (input_type, ExpectedInputType::AnyOf(expected_types)) => expected_types
+            .iter()
+            .find_map(|expected_type| implicit_cast(input_type, expected_type)),
+        _ => None,
+    }
+}
+
+fn cast_if_not_same_type(expr: Expr, target_type: &DataType) -> Expr {
+    match expr.data_type() {
+        Some(data_type) if data_type == target_type => expr,
+        _ => expr.cast(target_type.clone()),
+    }
+}
+
+fn binary_expr(left: Expr, op: Operator, right: Expr) -> Expr {
+    Expr::BinaryOperator(BinaryOperator::new(Box::new(left), op, Box::new(right)))
+}
+
+fn comparison_operator(op: Operator) -> bool {
+    matches!(
+        op,
+        Operator::Eq | Operator::NotEq | Operator::Lt | Operator::LtEq | Operator::Gt | Operator::GtEq
+    )
+}
+
+fn shift_operator(op: Operator) -> bool {
+    matches!(op, Operator::BitShiftLeft | Operator::BitShiftRight | Operator::BitShiftRightUnsigned)
 }

@@ -48,6 +48,10 @@ impl DataType {
                 | DataType::Binary
         )
     }
+
+    pub fn is_atomic(&self) -> bool {
+        !matches!(self, DataType::Array(_) | DataType::Struct(_))
+    }
 }
 
 impl FromStr for DataType {

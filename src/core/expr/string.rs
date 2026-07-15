@@ -1,5 +1,5 @@
 use crate::core::DataType;
-use crate::core::expr::{Expr, ScalarFunction};
+use crate::core::expr::{ExpectedInputType, Expr, ScalarFunction};
 use crate::core::physical_expr::{self, PhysicalExpr};
 use crate::error::{Error, Result};
 
@@ -44,6 +44,13 @@ impl ScalarFunction for Length {
         vec![&self.child]
     }
 
+    fn expected_input_types(&self) -> Option<Vec<ExpectedInputType>> {
+        Some(vec![ExpectedInputType::AnyOf(vec![
+            ExpectedInputType::Type(DataType::String),
+            ExpectedInputType::Type(DataType::Binary),
+        ])])
+    }
+
     fn rewrite_args(&self, args: Vec<Expr>) -> Result<Box<dyn ScalarFunction>> {
         if args.len() != 1 {
             return Err(Error::message(format!("length requires 1 argument, found {}", args.len())));
@@ -55,14 +62,6 @@ impl ScalarFunction for Length {
 
     fn clone_box(&self) -> Box<dyn ScalarFunction> {
         Box::new(self.clone())
-    }
-
-    fn check_input_data_types(&self) -> Result<()> {
-        match self.child.data_type() {
-            Some(DataType::String | DataType::Binary) => Ok(()),
-            Some(data_type) => Err(Error::message(format!("length requires string or binary type, not {data_type}"))),
-            None => Ok(()),
-        }
     }
 
     fn create_physical_expr(&self) -> Result<Box<dyn PhysicalExpr>> {

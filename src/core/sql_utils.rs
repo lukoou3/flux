@@ -92,9 +92,9 @@ mod tests {
 
     #[test]
     fn reject_invalid_scalar_function_argument_type() {
-        let schema = parse_schema("id int").unwrap();
+        let schema = parse_schema("tags array<string>").unwrap();
 
-        assert!(parse_expr("length(id)", &schema).is_err());
+        assert!(parse_expr("length(tags)", &schema).is_err());
     }
 
     #[test]
@@ -117,6 +117,30 @@ mod tests {
         let expression = parse_expr("id / 2", &schema).unwrap();
 
         assert_eq!(expression.expr.data_type(), Some(&crate::core::DataType::Long));
+    }
+
+    #[test]
+    fn compare_string_and_number_promotes_to_string() {
+        let schema = parse_schema("id int").unwrap();
+        let filter = parse_filter("id = '1'", &schema).unwrap();
+
+        assert_eq!(filter.condition.data_type(), Some(&crate::core::DataType::Boolean));
+    }
+
+    #[test]
+    fn in_list_uses_wider_common_type() {
+        let schema = parse_schema("id int").unwrap();
+        let filter = parse_filter("id in (1L, 2L)", &schema).unwrap();
+
+        assert_eq!(filter.condition.data_type(), Some(&crate::core::DataType::Boolean));
+    }
+
+    #[test]
+    fn function_argument_conversion_casts_atomic_to_string() {
+        let schema = parse_schema("id int").unwrap();
+        let expression = parse_expr("length(id)", &schema).unwrap();
+
+        assert_eq!(expression.expr.data_type(), Some(&crate::core::DataType::Int));
     }
 
     #[test]
