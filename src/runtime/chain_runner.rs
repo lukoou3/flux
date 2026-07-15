@@ -1,30 +1,43 @@
 use std::thread::JoinHandle;
 
 use crate::error::{Error, Result};
-use crate::runtime::{ChainGraph, ChainTask, ExecutionGraph, Graph};
+use crate::runtime::{ChainGraph, ChainTask, ExecutionGraph, Graph, ShutdownController};
 
-pub fn run_chained(graph: &Graph, chain_graph: &ChainGraph) -> Result<()> {
-    ChainedRunner::new(ExecutionGraph::from_chain_graph(graph, chain_graph)?).run()
+pub fn run_chained(graph: &Graph, chain_graph: &ChainGraph, shutdown: ShutdownController) -> Result<()> {
+    ChainedRunner::new(ExecutionGraph::from_chain_graph(graph, chain_graph)?, shutdown).run()
 }
 
 pub struct ChainedRunner {
     execution_graph: ExecutionGraph,
+    shutdown: ShutdownController,
 }
 
 impl ChainedRunner {
-    pub fn new(execution_graph: ExecutionGraph) -> Self {
-        Self { execution_graph }
+    pub fn new(execution_graph: ExecutionGraph, shutdown: ShutdownController) -> Self {
+        Self {
+            execution_graph,
+            shutdown,
+        }
     }
 
     pub fn run(self) -> Result<()> {
         let mut handles = Vec::new();
         for execution_task in self.execution_graph.into_tasks() {
-            let task = ChainTask::from_execution_task(execution_task);
+            let task = ChainTask::from_execution_task(execution_task, self.shutdown.token());
             handles.push(spawn_chain(task)?);
         }
 
+        let mut first_error = None;
         for handle in handles {
-            join_chain(handle)?;
+            if let Err(err) = join_chain(handle) {
+                self.shutdown.request_shutdown();
+                if first_error.is_none() {
+                    first_error = Some(err);
+                }
+            }
+        }
+        if let Some(err) = first_error {
+            return Err(err);
         }
         Ok(())
     }

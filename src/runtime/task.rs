@@ -1,27 +1,33 @@
 use crossbeam_channel::Select;
+use std::time::Duration;
 
 use crate::connector::SourcePollResult;
 use crate::core::RowView;
 use crate::error::{Error, Result};
 use crate::runtime::{
-    ExchangeSet, ExecutionTask, RuntimeInput, RuntimeOperator, RuntimeOperatorSpec, StreamRecord, create_runtime_operators,
+    ExchangeSet, ExecutionTask, RuntimeInput, RuntimeOperator, RuntimeOperatorSpec, ShutdownToken, StreamRecord,
+    create_runtime_operators,
 };
 use crate::transform::Collector;
+
+const SOURCE_IDLE_WAIT: Duration = Duration::from_millis(10);
 
 pub(crate) struct ChainTask {
     name: String,
     operator_specs: Vec<RuntimeOperatorSpec>,
     inputs: Vec<RuntimeInput>,
     exchanges: ExchangeSet,
+    shutdown: ShutdownToken,
 }
 
 impl ChainTask {
-    pub(crate) fn from_execution_task(task: ExecutionTask) -> Self {
+    pub(crate) fn from_execution_task(task: ExecutionTask, shutdown: ShutdownToken) -> Self {
         Self {
             name: task.name,
             operator_specs: task.operator_specs,
             inputs: task.inputs,
             exchanges: task.exchanges,
+            shutdown,
         }
     }
 
@@ -33,7 +39,7 @@ impl ChainTask {
         let mut operators = create_runtime_operators(self.operator_specs)?;
         open_operators(&mut operators)?;
         let result = if self.inputs.is_empty() {
-            run_source_chain(&self.name, &mut operators, self.exchanges)
+            run_source_chain(&self.name, &mut operators, self.exchanges, &self.shutdown)
         } else {
             run_input_chain(&self.name, &mut operators, self.inputs, self.exchanges)
         };
@@ -42,12 +48,23 @@ impl ChainTask {
     }
 }
 
-fn run_source_chain(chain_name: &str, operators: &mut [RuntimeOperator], mut exchanges: ExchangeSet) -> Result<()> {
+fn run_source_chain(
+    chain_name: &str,
+    operators: &mut [RuntimeOperator],
+    mut exchanges: ExchangeSet,
+    shutdown: &ShutdownToken,
+) -> Result<()> {
     let Some(RuntimeOperator::Source(_)) = operators.first() else {
         return Err(Error::message("source chain must start with a source operator"));
     };
 
     loop {
+        if shutdown.is_shutdown_requested() {
+            tracing::info!(chain = chain_name, "source chain received shutdown request");
+            exchanges.end()?;
+            break;
+        }
+
         let poll = match &mut operators[0] {
             RuntimeOperator::Source(source) => source.poll_next()?,
             _ => return Err(Error::message("source chain first operator changed after validation")),
@@ -59,7 +76,11 @@ fn run_source_chain(chain_name: &str, operators: &mut [RuntimeOperator], mut exc
                 }
             }
             SourcePollResult::Idle => {
-                std::thread::yield_now();
+                if shutdown.wait_timeout(SOURCE_IDLE_WAIT) {
+                    tracing::info!(chain = chain_name, "source chain received shutdown request while idle");
+                    exchanges.end()?;
+                    break;
+                }
             }
             SourcePollResult::End => {
                 exchanges.end()?;

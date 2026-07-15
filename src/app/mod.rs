@@ -2,14 +2,16 @@ use std::path::PathBuf;
 
 use crate::config;
 use crate::core::parse_schema;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::logging::setup_logging;
-use crate::runtime::{ChainGraph, Graph, run_chained};
+use crate::runtime::{ChainGraph, Graph, ShutdownController, run_chained};
 
 pub fn run() -> Result<()> {
     let config_path = config_path_from_args().unwrap_or_else(|| PathBuf::from("config/simple_passthrough.yaml"));
     let app_config = config::load_from_path(&config_path)?;
     let _logging_guard = setup_logging(&app_config.logging, &app_config.application.name)?;
+    let shutdown = ShutdownController::new();
+    install_shutdown_handler(shutdown.clone())?;
     let graph = Graph::from_config(&app_config)?;
     tracing::info!(
         config = %config_path.display(),
@@ -41,7 +43,7 @@ pub fn run() -> Result<()> {
         println!("{line}");
     }
 
-    run_chained(&graph, &chain_graph)
+    run_chained(&graph, &chain_graph, shutdown)
 }
 
 fn config_path_from_args() -> Option<PathBuf> {
@@ -54,4 +56,14 @@ fn config_path_from_args() -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn install_shutdown_handler(shutdown: ShutdownController) -> Result<()> {
+    ctrlc::set_handler(move || {
+        if shutdown.request_shutdown() {
+            tracing::info!("shutdown signal received, stopping gracefully");
+            eprintln!("shutdown signal received, stopping gracefully...");
+        }
+    })
+    .map_err(|err| Error::message(format!("failed to install shutdown signal handler: {err}")))
 }

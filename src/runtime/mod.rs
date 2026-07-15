@@ -6,6 +6,7 @@ pub mod exchange;
 pub mod execution;
 pub mod graph;
 pub mod runner;
+pub mod shutdown;
 pub mod task;
 
 pub use chain::*;
@@ -14,4 +15,5 @@ pub(crate) use exchange::*;
 pub use execution::*;
 pub use graph::*;
 pub use runner::*;
+pub use shutdown::*;
 pub(crate) use task::*;
