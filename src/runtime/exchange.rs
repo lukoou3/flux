@@ -24,6 +24,10 @@ impl ExchangeSet {
         self.exchanges.entry(output).or_default().push(exchange);
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.exchanges.is_empty()
+    }
+
     pub(crate) fn emit(&mut self, output: Option<&str>, row: RowView<'_>) -> Result<()> {
         let key = output.map(ToString::to_string);
         let Some(exchanges) = self.exchanges.get_mut(&key) else {

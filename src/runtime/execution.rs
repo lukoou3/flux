@@ -60,13 +60,15 @@ impl ExecutionGraph {
         let mut tasks = Vec::with_capacity(task_count);
 
         for chain in &chain_graph.chains {
+            let requires_inputs = chain_has_incoming_edges(chain_graph, chain.id);
+            let requires_exchanges = chain_has_outgoing_edges(chain_graph, chain.id);
             for subtask_index in 0..chain.parallelism {
                 let id = TaskId::new(chain.id, subtask_index);
                 tasks.push(ExecutionTask {
                     name: task_name(chain, subtask_index),
                     operator_specs: build_chain_operator_specs(graph, chain)?,
-                    inputs: channels.take_inputs(id),
-                    exchanges: channels.take_exchanges(id),
+                    inputs: take_task_inputs(&mut channels, id, requires_inputs)?,
+                    exchanges: take_task_exchanges(&mut channels, id, requires_exchanges)?,
                 });
             }
         }
@@ -82,6 +84,34 @@ impl ExecutionGraph {
 fn task_name(chain: &Chain, subtask_index: usize) -> String {
     let prefix = chain.nodes.iter().map(|node| node.as_str()).collect::<Vec<_>>().join("-");
     format!("{prefix}-{subtask_index}")
+}
+
+fn chain_has_incoming_edges(chain_graph: &ChainGraph, chain_id: ChainId) -> bool {
+    chain_graph.edges.iter().any(|edge| edge.to == chain_id)
+}
+
+fn chain_has_outgoing_edges(chain_graph: &ChainGraph, chain_id: ChainId) -> bool {
+    chain_graph.edges.iter().any(|edge| edge.from == chain_id)
+}
+
+fn take_task_inputs(channels: &mut RuntimeChannels, task_id: TaskId, required: bool) -> Result<Vec<RuntimeInput>> {
+    match channels.take_inputs(task_id) {
+        Some(inputs) if !inputs.is_empty() => Ok(inputs),
+        Some(_) | None if required => {
+            Err(Error::message(format!("runtime input channels were not created for task {:?}", task_id)))
+        }
+        Some(inputs) => Ok(inputs),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn take_task_exchanges(channels: &mut RuntimeChannels, task_id: TaskId, required: bool) -> Result<ExchangeSet> {
+    match channels.take_exchanges(task_id) {
+        Some(exchanges) if !exchanges.is_empty() => Ok(exchanges),
+        Some(_) | None if required => Err(Error::message(format!("runtime exchanges were not created for task {:?}", task_id))),
+        Some(exchanges) => Ok(exchanges),
+        None => Ok(ExchangeSet::default()),
+    }
 }
 
 fn build_chain_operator_specs(graph: &Graph, chain: &Chain) -> Result<Vec<RuntimeOperatorSpec>> {
@@ -253,12 +283,12 @@ impl RuntimeChannels {
         })
     }
 
-    fn take_inputs(&mut self, task_id: TaskId) -> Vec<RuntimeInput> {
-        self.inputs.remove(&task_id).unwrap_or_default()
+    fn take_inputs(&mut self, task_id: TaskId) -> Option<Vec<RuntimeInput>> {
+        self.inputs.remove(&task_id)
     }
 
-    fn take_exchanges(&mut self, task_id: TaskId) -> ExchangeSet {
-        self.exchanges.remove(&task_id).unwrap_or_default()
+    fn take_exchanges(&mut self, task_id: TaskId) -> Option<ExchangeSet> {
+        self.exchanges.remove(&task_id)
     }
 }
 
@@ -323,9 +353,18 @@ active_sinks: [print_sink]
         let chain_graph = ChainGraph::from_graph(&graph).unwrap();
         let execution_graph = ExecutionGraph::from_chain_graph(&graph, &chain_graph).unwrap();
 
+        let left_source_task = execution_graph
+            .tasks
+            .iter()
+            .find(|task| task.name == "left_source-0")
+            .unwrap();
+        assert!(left_source_task.inputs.is_empty());
+        assert!(!left_source_task.exchanges.is_empty());
+
         let sink_task = execution_graph.tasks.iter().find(|task| task.name == "print_sink-0").unwrap();
         assert_eq!(sink_task.inputs.len(), 2);
         assert_eq!(sink_task.inputs[0].remaining_ends, 2);
         assert_eq!(sink_task.inputs[1].remaining_ends, 2);
+        assert!(sink_task.exchanges.is_empty());
     }
 }
