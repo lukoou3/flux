@@ -1,12 +1,13 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::{TransformConfig, TransformOuter, TransformProvider};
+use crate::core::Schema;
 use crate::core::expr::BoundReference;
 use crate::core::logical_plan::Filter;
 use crate::core::physical_expr::Predicate;
-use crate::core::{RowView, Schema};
 use crate::error::{Error, Result};
-use crate::transform::{Collector, Transform};
+use crate::transform::Transform;
+use crate::transform::filter::FilterTransform;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FilterTransformConfig {
@@ -52,22 +53,7 @@ impl TransformProvider for FilterTransformProvider {
 
     fn create_transform(&self) -> Result<Box<dyn Transform>> {
         let condition = BoundReference::bind_reference(self.filter.condition.clone(), self.filter.child.output()?)?;
-        Ok(Box::new(FilterTransform {
-            predicate: Predicate::from_expr(&condition)?,
-        }))
-    }
-}
-
-pub struct FilterTransform {
-    predicate: Predicate,
-}
-
-impl Transform for FilterTransform {
-    fn process(&mut self, row: RowView<'_>, collector: &mut dyn Collector) -> Result<()> {
-        if self.predicate.eval(row.as_row())? {
-            collector.collect(None, row)?;
-        }
-        Ok(())
+        Ok(Box::new(FilterTransform::new(Predicate::from_expr(&condition)?)))
     }
 }
 

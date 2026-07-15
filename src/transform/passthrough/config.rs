@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::{TransformConfig, TransformOuter, TransformProvider};
-use crate::core::{RowView, Schema};
+use crate::core::Schema;
 use crate::error::Result;
-use crate::transform::{Collector, Transform};
+use crate::transform::Transform;
+use crate::transform::passthrough::PassthroughTransform;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PassthroughTransformConfig {}
@@ -37,13 +38,5 @@ impl TransformProvider for PassthroughTransformProvider {
 
     fn create_transform(&self) -> Result<Box<dyn Transform>> {
         Ok(Box::new(PassthroughTransform))
-    }
-}
-
-pub struct PassthroughTransform;
-
-impl Transform for PassthroughTransform {
-    fn process(&mut self, row: RowView<'_>, collector: &mut dyn Collector) -> Result<()> {
-        collector.collect(None, row)
     }
 }
