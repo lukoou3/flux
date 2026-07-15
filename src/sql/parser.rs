@@ -4,7 +4,7 @@ use pest::iterators::{Pair, Pairs};
 use pest_derive::Parser;
 use std::sync::Arc;
 
-use crate::core::expr::{Expr, Operator, UnresolvedExtractValue};
+use crate::core::expr::{CaseWhen, Expr, Operator, UnresolvedExtractValue};
 use crate::core::logical_plan::{Filter, LogicalPlan, Project, SubqueryAlias};
 use crate::core::{DataType, Field};
 use crate::error::{Error, Result};
@@ -70,6 +70,8 @@ fn parse_ast(mut pair: Pair<Rule>) -> Result<Ast> {
             Rule::star => return parse_star(pair).map(Ast::Expr),
             Rule::column_reference => return parse_column_reference(pair).map(Ast::Expr),
             Rule::cast => return parse_cast(pair).map(Ast::Expr),
+            Rule::searched_case => return parse_searched_case(pair).map(Ast::Expr),
+            Rule::simple_case => return parse_simple_case(pair).map(Ast::Expr),
             Rule::logical_not_expression => return parse_logical_not_expression(pair),
             Rule::predicate_expression => return parse_predicate_expression(pair).map(Ast::Expr),
             Rule::logical_and_expression => return parse_logical_chain(pair, Operator::And),
@@ -321,6 +323,46 @@ fn parse_cast(pair: Pair<Rule>) -> Result<Expr> {
     let child = parse_expression(next_pair(&mut pairs, "cast expression")?)?;
     let data_type = parse_data_type_pair(next_pair(&mut pairs, "cast data type")?)?;
     Ok(child.cast(data_type))
+}
+
+fn parse_searched_case(pair: Pair<Rule>) -> Result<Expr> {
+    let mut branches = Vec::new();
+    let mut else_value = Expr::null_lit();
+
+    for item in pair.into_inner() {
+        match item.as_rule() {
+            Rule::when_clause => branches.push(parse_when_clause(item)?),
+            _ => else_value = parse_expression(item)?,
+        }
+    }
+
+    Ok(Expr::ScalarFunction(Box::new(CaseWhen::new(branches, else_value))))
+}
+
+fn parse_simple_case(pair: Pair<Rule>) -> Result<Expr> {
+    let mut pairs = pair.into_inner();
+    let expr = parse_expression(next_pair(&mut pairs, "simple case expression")?)?;
+    let mut branches = Vec::new();
+    let mut else_value = Expr::null_lit();
+
+    for item in pairs {
+        match item.as_rule() {
+            Rule::when_clause => {
+                let (condition, value) = parse_when_clause(item)?;
+                branches.push((expr.clone().eq(condition), value));
+            }
+            _ => else_value = parse_expression(item)?,
+        }
+    }
+
+    Ok(Expr::ScalarFunction(Box::new(CaseWhen::new(branches, else_value))))
+}
+
+fn parse_when_clause(pair: Pair<Rule>) -> Result<(Expr, Expr)> {
+    let mut pairs = pair.into_inner();
+    let condition = parse_expression(next_pair(&mut pairs, "case when condition")?)?;
+    let value = parse_expression(next_pair(&mut pairs, "case then value")?)?;
+    Ok((condition, value))
 }
 
 fn parse_data_type_pair(mut pair: Pair<Rule>) -> Result<DataType> {
@@ -577,6 +619,15 @@ mod tests {
     fn parse_function_and_cast() {
         let expr = parse_expr("cast(substr(name, 1, 2) as string)").unwrap();
         assert!(matches!(expr, Expr::Cast(_)));
+    }
+
+    #[test]
+    fn parse_case_when_expressions() {
+        let searched = parse_expr("case when id > 1 then 'big' else 'small' end").unwrap();
+        assert!(matches!(searched, Expr::ScalarFunction(_)));
+
+        let simple = parse_expr("case id when 1 then 'one' else 'other' end").unwrap();
+        assert!(matches!(simple, Expr::ScalarFunction(_)));
     }
 
     #[test]

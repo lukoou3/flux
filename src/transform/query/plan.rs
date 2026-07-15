@@ -182,6 +182,48 @@ mod tests {
     }
 
     #[test]
+    fn expression_root_runs_if_and_case_when() {
+        let schema = parse_schema("id int, active boolean, score int").unwrap();
+        let plan = QueryPlan::compile(
+            "select if(active, id, null) as maybe_id, case when score >= 90 then 'A' when score >= 60 then 'B' else 'C' end as grade from tbl",
+            &schema,
+        )
+        .unwrap();
+        assert_eq!(plan.output_schema().to_string(), "maybe_id int, grade string");
+
+        let mut transform = plan.create_transform().unwrap();
+        let input = GenericRow::new(vec![Value::int(7), Value::boolean(true), Value::int(80)]);
+        let mut collector = TestCollector::default();
+
+        transform.process(RowView::borrowed(&input), &mut collector).unwrap();
+
+        let output = collector.row.unwrap();
+        assert_eq!(output.get_int(0).unwrap(), 7);
+        assert_eq!(output.get_string(1).unwrap(), "B");
+    }
+
+    #[test]
+    fn expression_root_runs_simple_case_and_conditional_coercion() {
+        let schema = parse_schema("id int, active boolean").unwrap();
+        let plan = QueryPlan::compile(
+            "select case id when 1 then 'one' else 'other' end as label, if(active, id, 2L) as widened from tbl",
+            &schema,
+        )
+        .unwrap();
+        assert_eq!(plan.output_schema().to_string(), "label string, widened long");
+
+        let mut transform = plan.create_transform().unwrap();
+        let input = GenericRow::new(vec![Value::int(1), Value::boolean(true)]);
+        let mut collector = TestCollector::default();
+
+        transform.process(RowView::borrowed(&input), &mut collector).unwrap();
+
+        let output = collector.row.unwrap();
+        assert_eq!(output.get_string(0).unwrap(), "one");
+        assert_eq!(output.get_long(1).unwrap(), 1);
+    }
+
+    #[test]
     fn expression_root_runs_cast_alias_function() {
         let schema = parse_schema("id string").unwrap();
         let expression = crate::core::sql_utils::parse_expr("int(id)", &schema).unwrap();

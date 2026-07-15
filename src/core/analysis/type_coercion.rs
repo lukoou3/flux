@@ -1,6 +1,6 @@
 use crate::core::DataType;
 use crate::core::analysis::AnalyzerRule;
-use crate::core::expr::{BinaryOperator, ExpectedInputType, Expr, In, Like, Operator};
+use crate::core::expr::{BinaryOperator, CaseWhen, ExpectedInputType, Expr, If, In, Like, Operator};
 use crate::core::logical_plan::LogicalPlan;
 use crate::core::tree_node::Transformed;
 use crate::error::Result;
@@ -8,6 +8,8 @@ use crate::error::Result;
 pub fn type_coercion_rules() -> Vec<Box<dyn AnalyzerRule>> {
     vec![
         Box::new(InConversion),
+        Box::new(CaseWhenCoercion),
+        Box::new(IfCoercion),
         Box::new(PromoteStrings),
         Box::new(FunctionArgumentConversion),
         Box::new(ImplicitTypeCasts),
@@ -28,6 +30,96 @@ impl AnalyzerRule for InConversion {
 
     fn name(&self) -> &str {
         "InConversion"
+    }
+}
+
+#[derive(Debug)]
+pub struct CaseWhenCoercion;
+
+impl AnalyzerRule for CaseWhenCoercion {
+    fn analyze(&self, plan: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
+        plan.transform_up_expressions(|expr| match expr {
+            expr if !expr.children_resolved() => Ok(Transformed::no(expr)),
+            Expr::ScalarFunction(function) => {
+                let Some(case_when) = function.as_any().downcast_ref::<CaseWhen>() else {
+                    return Ok(Transformed::no(Expr::ScalarFunction(function)));
+                };
+
+                let value_types = case_when
+                    .branches
+                    .iter()
+                    .map(|(_, value)| value.data_type().cloned())
+                    .chain(std::iter::once(case_when.else_value.data_type().cloned()))
+                    .collect::<Option<Vec<_>>>();
+                let Some(value_types) = value_types else {
+                    return Ok(Transformed::no(Expr::ScalarFunction(function)));
+                };
+                let Some(common_type) = find_wider_common_type(value_types) else {
+                    return Ok(Transformed::no(Expr::ScalarFunction(function)));
+                };
+
+                let mut changed = false;
+                let branches = case_when
+                    .branches
+                    .iter()
+                    .map(|(condition, value)| {
+                        let new_value = cast_if_not_same_type(value.clone(), &common_type);
+                        changed |= &new_value != value;
+                        (condition.clone(), new_value)
+                    })
+                    .collect::<Vec<_>>();
+                let else_value = cast_if_not_same_type(case_when.else_value.as_ref().clone(), &common_type);
+                changed |= else_value != *case_when.else_value;
+
+                Ok(Transformed::new_transformed(
+                    Expr::ScalarFunction(Box::new(CaseWhen::new(branches, else_value))),
+                    changed,
+                ))
+            }
+            expr => Ok(Transformed::no(expr)),
+        })
+    }
+
+    fn name(&self) -> &str {
+        "CaseWhenCoercion"
+    }
+}
+
+#[derive(Debug)]
+pub struct IfCoercion;
+
+impl AnalyzerRule for IfCoercion {
+    fn analyze(&self, plan: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
+        plan.transform_up_expressions(|expr| match expr {
+            expr if !expr.children_resolved() => Ok(Transformed::no(expr)),
+            Expr::ScalarFunction(function) => {
+                let Some(if_expr) = function.as_any().downcast_ref::<If>() else {
+                    return Ok(Transformed::no(Expr::ScalarFunction(function)));
+                };
+                let Some(true_type) = if_expr.true_value.data_type().cloned() else {
+                    return Ok(Transformed::no(Expr::ScalarFunction(function)));
+                };
+                let Some(false_type) = if_expr.false_value.data_type().cloned() else {
+                    return Ok(Transformed::no(Expr::ScalarFunction(function)));
+                };
+                let Some(common_type) = find_wider_common_type(vec![true_type, false_type]) else {
+                    return Ok(Transformed::no(Expr::ScalarFunction(function)));
+                };
+
+                let true_value = cast_if_not_same_type(if_expr.true_value.as_ref().clone(), &common_type);
+                let false_value = cast_if_not_same_type(if_expr.false_value.as_ref().clone(), &common_type);
+                let changed = true_value != *if_expr.true_value || false_value != *if_expr.false_value;
+                Ok(Transformed::new_transformed(
+                    Expr::ScalarFunction(Box::new(If::new(if_expr.predicate.as_ref().clone(), true_value, false_value))),
+                    changed,
+                ))
+            }
+            expr => Ok(Transformed::no(expr)),
+        })
+    }
+
+    fn name(&self) -> &str {
+        "IfCoercion"
     }
 }
 

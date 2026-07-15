@@ -51,6 +51,8 @@ primary_expression = { atomic_expression ~ primary_suffix* }
 primary_suffix = { dereference_op | subscript_op }
 atomic_expression = {
     cast
+    | searched_case
+    | simple_case
     | function_call
     | constant
     | star
@@ -73,6 +75,10 @@ function_call = {
 function_args = {
     "(" ~ (expression ~ ("," ~ expression)*)? ~ ")"
 }
+
+searched_case = { ^"case" ~ when_clause+ ~ (^"else" ~ expression)? ~ ^"end" }
+simple_case = { ^"case" ~ expression ~ when_clause+ ~ (^"else" ~ expression)? ~ ^"end" }
+when_clause = { ^"when" ~ expression ~ ^"then" ~ expression }
 
 cast = { ^"cast" ~ "(" ~ expression ~ ^"as" ~ data_type ~ ")" }
 data_type = { array_data_type | struct_data_type | primitive_data_type }
