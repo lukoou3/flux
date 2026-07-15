@@ -50,7 +50,6 @@ impl ExecutionGraph {
     }
 
     pub fn from_chain_graph(graph: &Graph, chain_graph: &ChainGraph) -> Result<Self> {
-        validate_chain_graph(chain_graph)?;
         let mut channels = RuntimeChannels::new(chain_graph, graph.application.channel_capacity)?;
         let task_count = chain_graph.chains.iter().map(|chain| chain.parallelism).sum();
         let mut tasks = Vec::with_capacity(task_count);
@@ -73,15 +72,6 @@ impl ExecutionGraph {
     pub(crate) fn into_tasks(self) -> Vec<ExecutionTask> {
         self.tasks
     }
-}
-
-fn validate_chain_graph(chain_graph: &ChainGraph) -> Result<()> {
-    for chain in &chain_graph.chains {
-        if chain.parallelism == 0 {
-            return Err(Error::message(format!("chain '{}' must have parallelism greater than 0", chain.id)));
-        }
-    }
-    Ok(())
 }
 
 fn task_name(chain: &Chain, subtask_index: usize) -> String {
