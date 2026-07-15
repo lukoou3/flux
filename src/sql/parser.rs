@@ -4,9 +4,9 @@ use pest::iterators::{Pair, Pairs};
 use pest_derive::Parser;
 use std::sync::Arc;
 
-use crate::core::DataType;
 use crate::core::expr::{Expr, Operator};
 use crate::core::logical_plan::{Filter, LogicalPlan, Project, SubqueryAlias};
+use crate::core::{DataType, Field};
 use crate::error::{Error, Result};
 
 #[derive(Parser)]
@@ -40,6 +40,22 @@ pub fn parse_query(sql: &str) -> Result<LogicalPlan> {
         Ast::Plan(plan) => Ok(plan),
         ast => Err(Error::message(format!("expected query, got {ast:?}"))),
     }
+}
+
+pub fn parse_data_type(sql: &str) -> Result<DataType> {
+    let pair = FluxSqlParser::parse(Rule::single_data_type, sql)
+        .map_err(|err| Error::message(err.to_string()))?
+        .next()
+        .ok_or_else(|| Error::message("empty data type"))?;
+    parse_data_type_pair(pair)
+}
+
+pub fn parse_table_schema(sql: &str) -> Result<Vec<Field>> {
+    let pair = FluxSqlParser::parse(Rule::single_table_schema, sql)
+        .map_err(|err| Error::message(err.to_string()))?
+        .next()
+        .ok_or_else(|| Error::message("empty table schema"))?;
+    parse_table_schema_pair(pair)
 }
 
 fn parse_ast(mut pair: Pair<Rule>) -> Result<Ast> {
@@ -291,8 +307,75 @@ fn parse_function_call(pair: Pair<Rule>) -> Result<Expr> {
 fn parse_cast(pair: Pair<Rule>) -> Result<Expr> {
     let mut pairs = pair.into_inner();
     let child = parse_expression(next_pair(&mut pairs, "cast expression")?)?;
-    let data_type = parse_identifier(next_pair(&mut pairs, "cast data type")?)?.parse::<DataType>()?;
+    let data_type = parse_data_type_pair(next_pair(&mut pairs, "cast data type")?)?;
     Ok(child.cast(data_type))
+}
+
+fn parse_data_type_pair(mut pair: Pair<Rule>) -> Result<DataType> {
+    loop {
+        match pair.as_rule() {
+            Rule::single_data_type | Rule::data_type => pair = only_child(pair, "data type")?,
+            Rule::primitive_data_type => return parse_identifier(only_child(pair, "primitive data type")?)?.parse(),
+            Rule::array_data_type => {
+                let child = only_child(pair, "array data type")?;
+                return Ok(DataType::Array(Box::new(parse_data_type_pair(child)?)));
+            }
+            Rule::struct_data_type => {
+                let fields = pair.into_inner().map(parse_complex_col_type).collect::<Result<Vec<_>>>()?;
+                validate_unique_fields(&fields)?;
+                return Ok(DataType::Struct(fields));
+            }
+            Rule::identifier => return parse_identifier(pair)?.parse(),
+            _ => {
+                let rule = pair.as_rule();
+                let mut pairs = pair.into_inner();
+                if pairs.len() == 1 {
+                    pair = pairs.next().ok_or_else(|| Error::message("expected data type child"))?;
+                } else {
+                    return Err(Error::message(format!("unsupported data type parser node {rule:?}")));
+                }
+            }
+        }
+    }
+}
+
+fn parse_table_schema_pair(mut pair: Pair<Rule>) -> Result<Vec<Field>> {
+    if matches!(pair.as_rule(), Rule::single_table_schema) {
+        pair = only_child(pair, "table schema")?;
+    }
+    let mut fields = Vec::new();
+    let pairs = match pair.as_rule() {
+        Rule::col_type_list => pair.into_inner(),
+        _ => return Err(Error::message(format!("expected table schema, got {:?}", pair.as_rule()))),
+    };
+    for item in pairs {
+        fields.push(parse_col_type(item)?);
+    }
+    validate_unique_fields(&fields)?;
+    Ok(fields)
+}
+
+fn parse_col_type(pair: Pair<Rule>) -> Result<Field> {
+    let mut pairs = pair.into_inner();
+    let name = parse_identifier(next_pair(&mut pairs, "field name")?)?.to_string();
+    let data_type = parse_data_type_pair(next_pair(&mut pairs, "field data type")?)?;
+    Ok(Field::new(name, data_type))
+}
+
+fn parse_complex_col_type(pair: Pair<Rule>) -> Result<Field> {
+    let mut pairs = pair.into_inner();
+    let name = parse_identifier(next_pair(&mut pairs, "struct field name")?)?.to_string();
+    let data_type = parse_data_type_pair(next_pair(&mut pairs, "struct field data type")?)?;
+    Ok(Field::new(name, data_type))
+}
+
+fn validate_unique_fields(fields: &[Field]) -> Result<()> {
+    for (index, field) in fields.iter().enumerate() {
+        if fields[..index].iter().any(|existing| existing.name == field.name) {
+            return Err(Error::message(format!("duplicate field '{}'", field.name)));
+        }
+    }
+    Ok(())
 }
 
 fn parse_constant(pair: Pair<Rule>) -> Result<Expr> {
@@ -482,6 +565,28 @@ mod tests {
     fn parse_function_and_cast() {
         let expr = parse_expr("cast(substr(name, 1, 2) as string)").unwrap();
         assert!(matches!(expr, Expr::Cast(_)));
+    }
+
+    #[test]
+    fn parse_complex_data_type() {
+        let data_type = parse_data_type("array<struct<id:int,name:string>>").unwrap();
+        assert_eq!(data_type.to_string(), "array<struct<id:int,name:string>>");
+    }
+
+    #[test]
+    fn parse_table_schema() {
+        let fields = super::parse_table_schema("id:int, name string, tags array<string>").unwrap();
+        assert_eq!(fields.len(), 3);
+        assert_eq!(fields[2].data_type.to_string(), "array<string>");
+    }
+
+    #[test]
+    fn parse_cast_with_complex_data_type() {
+        let expr = parse_expr("cast(payload as struct<id:int,name:string>)").unwrap();
+        let Expr::Cast(cast) = expr else {
+            panic!("expected cast");
+        };
+        assert_eq!(cast.data_type.to_string(), "struct<id:int,name:string>");
     }
 
     #[test]

@@ -13,6 +13,8 @@ pub enum DataType {
     Double,
     Boolean,
     String,
+    Array(Box<DataType>),
+    Struct(Vec<Field>),
 }
 
 impl DataType {
@@ -56,6 +58,17 @@ impl Display for DataType {
             DataType::Double => write!(f, "double"),
             DataType::Boolean => write!(f, "boolean"),
             DataType::String => write!(f, "string"),
+            DataType::Array(element_type) => write!(f, "array<{element_type}>"),
+            DataType::Struct(fields) => {
+                write!(f, "struct<")?;
+                for (index, field) in fields.iter().enumerate() {
+                    if index > 0 {
+                        write!(f, ",")?;
+                    }
+                    write!(f, "{}:{}", field.name, field.data_type)?;
+                }
+                write!(f, ">")
+            }
         }
     }
 }
@@ -137,29 +150,14 @@ pub fn parse_schema(schema: &str) -> Result<Schema> {
         return Err(Error::message("schema is empty"));
     }
 
-    let mut fields = Vec::new();
-    for raw_field in schema.split(',') {
-        let raw_field = raw_field.trim();
-        if raw_field.is_empty() {
-            return Err(Error::message(format!("invalid empty field in schema '{schema}'")));
+    let fields = if schema.trim_start().to_ascii_lowercase().starts_with("struct<") {
+        match crate::sql::parse_data_type(schema)? {
+            DataType::Struct(fields) => fields,
+            other => return Err(Error::message(format!("expected struct data type, got {other:?}"))),
         }
-
-        let mut parts = raw_field.split_whitespace();
-        let name = parts
-            .next()
-            .ok_or_else(|| Error::message(format!("invalid field '{raw_field}'")))?;
-        let data_type = parts
-            .next()
-            .ok_or_else(|| Error::message(format!("field '{name}' is missing type")))?;
-        if parts.next().is_some() {
-            return Err(Error::message(format!("field '{raw_field}' has too many parts")));
-        }
-        if fields.iter().any(|field: &Field| field.name == name) {
-            return Err(Error::message(format!("duplicate field '{name}'")));
-        }
-
-        fields.push(Field::new(name, data_type.parse()?));
-    }
+    } else {
+        crate::sql::parse_table_schema(schema)?
+    };
 
     Ok(Schema::new(fields))
 }
@@ -181,6 +179,27 @@ mod tests {
     fn parse_null_type() {
         let schema = parse_schema("placeholder null").unwrap();
         assert_eq!(schema.field(0).data_type, DataType::Null);
+    }
+
+    #[test]
+    fn parse_schema_with_colon_separator() {
+        let schema = parse_schema("id:int, name:string").unwrap();
+        assert_eq!(schema.len(), 2);
+        assert_eq!(schema.field(0).data_type, DataType::Int);
+    }
+
+    #[test]
+    fn parse_schema_with_nested_complex_type() {
+        let schema = parse_schema("id int, tags array<string>, profile struct<age:int,name:string>").unwrap();
+        assert_eq!(schema.len(), 3);
+        assert_eq!(schema.field(1).data_type, DataType::Array(Box::new(DataType::String)));
+        assert_eq!(schema.field(2).data_type.to_string(), "struct<age:int,name:string>");
+    }
+
+    #[test]
+    fn parse_struct_data_type_as_schema() {
+        let schema = parse_schema("struct<id:int,name:string>").unwrap();
+        assert_eq!(schema.to_string(), "id int, name string");
     }
 
     #[test]

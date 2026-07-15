@@ -55,6 +55,7 @@ pub fn cast_value(value: Value, to: &DataType) -> Result<Value> {
         DataType::Float => cast_to_float(value),
         DataType::Double => cast_to_double(value),
         DataType::Boolean => cast_to_boolean(value),
+        DataType::Array(_) | DataType::Struct(_) => Err(Error::message(format!("cannot cast {value:?} to complex type {to}"))),
     }
 }
 

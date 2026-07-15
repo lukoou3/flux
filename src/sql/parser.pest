@@ -1,5 +1,7 @@
 single_query = { SOI ~ query_primary ~ EOI }
 single_expression = { SOI ~ expression ~ EOI }
+single_data_type = { SOI ~ data_type ~ EOI }
+single_table_schema = { SOI ~ col_type_list ~ EOI }
 
 query_primary = {
     select_clause
@@ -71,7 +73,13 @@ function_args = {
 }
 
 cast = { ^"cast" ~ "(" ~ expression ~ ^"as" ~ data_type ~ ")" }
-data_type = { identifier }
+data_type = { array_data_type | struct_data_type | primitive_data_type }
+array_data_type = { ^"array" ~ "<" ~ data_type ~ ">" }
+struct_data_type = { ^"struct" ~ "<" ~ complex_col_type ~ ("," ~ complex_col_type)* ~ ">" }
+primitive_data_type = { identifier }
+col_type_list = { col_type ~ ("," ~ col_type)* }
+col_type = { identifier ~ ":"? ~ data_type }
+complex_col_type = { identifier ~ ":" ~ data_type }
 
 constant = { NULL | number | boolean_value | STRING }
 

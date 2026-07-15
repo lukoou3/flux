@@ -53,6 +53,10 @@ impl CsvDecoder {
                 .map(Value::Boolean)
                 .map_err(|err| Error::message(format!("failed to parse field '{}' as boolean: {err}", field.name))),
             DataType::String => Ok(Value::string(text)),
+            DataType::Array(_) | DataType::Struct(_) => Err(Error::message(format!(
+                "csv decoder does not support complex field '{}' of type {} yet",
+                field.name, field.data_type
+            ))),
         }
     }
 }
