@@ -8,11 +8,13 @@ pub(crate) mod operator;
 pub mod passthrough;
 pub mod query;
 pub mod router;
+pub mod union;
 
 pub use filter::*;
 pub use passthrough::*;
 pub use query::*;
 pub use router::*;
+pub use union::*;
 
 pub trait Transform {
     fn open(&mut self) -> Result<()> {

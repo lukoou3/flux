@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::config::{AppConfig, ApplicationConfig};
+use crate::config::{AppConfig, ApplicationConfig, InputSchema, union_input_schema};
 use crate::core::{Schema, parse_schema};
 use crate::error::{Error, Result};
 
@@ -216,7 +216,8 @@ impl<'a> GraphBuilder<'a> {
             .sinks
             .get(sink_id.as_str())
             .ok_or_else(|| Error::message(format!("sink '{sink_id}' is not defined")))?;
-        let (input_schema, input_edges) = self.build_input_streams("sink", sink_id.as_str(), &sink.inputs)?;
+        let (input_schemas, input_edges) = self.build_input_streams(&sink.inputs)?;
+        let input_schema = union_input_schema("sink", sink_id.as_str(), &input_schemas)?;
 
         let provider = sink.inner.build(sink_id.as_str(), input_schema)?;
         self.add_node(GraphNode {
@@ -263,9 +264,9 @@ impl<'a> GraphBuilder<'a> {
             .get(transform_id.as_str())
             .ok_or_else(|| Error::message(format!("transform '{transform_id}' is not defined")))?;
 
-        let (input_schema, input_edges) = self.build_input_streams("transform", transform_id.as_str(), &transform.inputs)?;
+        let (input_schemas, input_edges) = self.build_input_streams(&transform.inputs)?;
 
-        let provider = transform.inner.build(transform_id.as_str(), transform, input_schema)?;
+        let provider = transform.inner.build(transform_id.as_str(), transform, input_schemas)?;
         self.add_node(GraphNode {
             id: transform_id.clone(),
             parallelism: transform.parallelism.unwrap_or(self.config.application.parallelism),
@@ -306,30 +307,21 @@ impl<'a> GraphBuilder<'a> {
             .ok_or_else(|| Error::message(format!("stream '{stream}' has no output schema on node '{}'", node_id)))
     }
 
-    fn build_input_streams(&mut self, kind: &str, name: &str, inputs: &[String]) -> Result<(Schema, Vec<StreamRef>)> {
+    fn build_input_streams(&mut self, inputs: &[String]) -> Result<(Vec<InputSchema>, Vec<StreamRef>)> {
+        let mut input_schemas = Vec::with_capacity(inputs.len());
         let mut input_edges = Vec::with_capacity(inputs.len());
-        let mut merged_schema = None;
 
         for input in inputs {
             let stream = StreamRef::parse(input);
             let schema = self.build_stream(&stream)?;
-            match &merged_schema {
-                Some(first) if &schema != first => {
-                    return Err(Error::message(format!(
-                        "{kind} '{name}' expects all input schemas to be equal, but input '{input}' has schema '{schema}', expected '{first}'"
-                    )));
-                }
-                Some(_) => {}
-                None => {
-                    merged_schema = Some(schema);
-                }
-            }
+            input_schemas.push(InputSchema {
+                input: stream.to_string(),
+                schema,
+            });
             input_edges.push(stream);
         }
 
-        let input_schema =
-            merged_schema.ok_or_else(|| Error::message(format!("{kind} '{name}' expects at least one input schema")))?;
-        Ok((input_schema, input_edges))
+        Ok((input_schemas, input_edges))
     }
 
     fn add_node(&mut self, node: GraphNode) {
@@ -404,7 +396,7 @@ active_sinks: [print_sink]
     }
 
     #[test]
-    fn graph_rejects_transform_inputs_with_different_schemas() {
+    fn graph_rejects_sink_inputs_with_different_schemas() {
         let config = parse_config(
             r#"
 sources:
@@ -421,13 +413,10 @@ sources:
     format:
       type: csv
 transforms:
-  pass:
-    type: passthrough
-    inputs: [left_source, right_source]
 sinks:
   print_sink:
     type: print
-    inputs: [pass]
+    inputs: [left_source, right_source]
     format:
       type: json
 active_sinks: [print_sink]
@@ -437,5 +426,44 @@ active_sinks: [print_sink]
 
         let err = Graph::from_config(&config).unwrap_err();
         assert!(err.to_string().contains("expects all input schemas to be equal"));
+    }
+
+    #[test]
+    fn union_transform_rejects_inputs_with_different_schemas() {
+        let config = parse_config(
+            r#"
+sources:
+  left_source:
+    type: file
+    schema: "id int"
+    path: data/left.csv
+    format:
+      type: csv
+  right_source:
+    type: file
+    schema: "id int, name string"
+    path: data/right.csv
+    format:
+      type: csv
+transforms:
+  unioned:
+    type: union
+    inputs: [left_source, right_source]
+sinks:
+  print_sink:
+    type: print
+    inputs: [unioned]
+    format:
+      type: json
+active_sinks: [print_sink]
+"#,
+        );
+        config.validate().unwrap();
+
+        let err = Graph::from_config(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("union transform 'unioned' expects all input schemas to be equal")
+        );
     }
 }
