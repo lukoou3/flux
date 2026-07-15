@@ -1,5 +1,6 @@
 use crossbeam_channel::Select;
 
+use crate::connector::SourcePollResult;
 use crate::core::RowView;
 use crate::error::{Error, Result};
 use crate::runtime::{
@@ -47,16 +48,23 @@ fn run_source_chain(chain_name: &str, operators: &mut [RuntimeOperator], mut exc
     };
 
     loop {
-        let row = match &mut operators[0] {
+        let poll = match &mut operators[0] {
             RuntimeOperator::Source(source) => source.poll_next()?,
             _ => return Err(Error::message("source chain first operator changed after validation")),
         };
-        let Some(row) = row else {
-            exchanges.end()?;
-            break;
-        };
-        if let Err(err) = process_operators(&mut operators[1..], RowView::shared(row), &mut exchanges) {
-            tracing::warn!(chain = chain_name, error = %err, "skipped one record after processing error");
+        match poll {
+            SourcePollResult::Data(row) => {
+                if let Err(err) = process_operators(&mut operators[1..], RowView::shared(row), &mut exchanges) {
+                    tracing::warn!(chain = chain_name, error = %err, "skipped one record after processing error");
+                }
+            }
+            SourcePollResult::Idle => {
+                std::thread::yield_now();
+            }
+            SourcePollResult::End => {
+                exchanges.end()?;
+                break;
+            }
         }
     }
     Ok(())

@@ -7,4 +7,4 @@ pub mod sink;
 pub mod source;
 
 pub use sink::Sink;
-pub use source::Source;
+pub use source::{Source, SourcePollResult};

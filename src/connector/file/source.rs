@@ -2,8 +2,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
-use crate::connector::Source;
-use crate::core::RowRef;
+use crate::connector::{Source, SourcePollResult};
 use crate::error::{Error, Result};
 use crate::format::Decoder;
 
@@ -33,7 +32,7 @@ impl Source for FileSource {
         Ok(())
     }
 
-    fn poll_next(&mut self) -> Result<Option<RowRef>> {
+    fn poll_next(&mut self) -> Result<SourcePollResult> {
         let reader = self
             .reader
             .as_mut()
@@ -42,7 +41,7 @@ impl Source for FileSource {
         self.line.clear();
         let bytes = reader.read_until(b'\n', &mut self.line)?;
         if bytes == 0 {
-            return Ok(None);
+            return Ok(SourcePollResult::End);
         }
         while matches!(self.line.last(), Some(b'\n' | b'\r')) {
             self.line.pop();
@@ -50,7 +49,7 @@ impl Source for FileSource {
         if self.line.is_empty() {
             return Err(Error::message("empty source line"));
         }
-        self.decoder.decode(&self.line).map(Some)
+        self.decoder.decode(&self.line).map(SourcePollResult::Data)
     }
 
     fn close(&mut self) -> Result<()> {

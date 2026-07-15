@@ -1,3 +1,4 @@
+use crate::connector::SourcePollResult;
 use crate::error::{Error, Result};
 use crate::runtime::{Graph, NodeKind};
 use crate::transform::Collector;
@@ -43,9 +44,15 @@ pub fn run_simple(graph: &Graph) -> Result<()> {
                 .create_source()?;
             source.open()?;
             sink.open()?;
-            while let Some(row) = source.poll_next()? {
-                if let Err(err) = sink.invoke(row.as_ref()) {
-                    tracing::warn!(error = %err, "simple runner skipped one record after sink error");
+            loop {
+                match source.poll_next()? {
+                    SourcePollResult::Data(row) => {
+                        if let Err(err) = sink.invoke(row.as_ref()) {
+                            tracing::warn!(error = %err, "simple runner skipped one record after sink error");
+                        }
+                    }
+                    SourcePollResult::Idle => std::thread::yield_now(),
+                    SourcePollResult::End => break,
                 }
             }
             sink.close()?;
@@ -78,16 +85,22 @@ pub fn run_simple(graph: &Graph) -> Result<()> {
             source.open()?;
             transform.open()?;
             sink.open()?;
-            while let Some(row) = source.poll_next()? {
-                let mut collector = SingleRowCollector::default();
-                if let Err(err) = transform.process(crate::core::RowView::shared(row), &mut collector) {
-                    tracing::warn!(error = %err, "simple runner skipped one record after transform error");
-                    continue;
-                }
-                if let Some(row) = collector.row
-                    && let Err(err) = sink.invoke(row.as_ref())
-                {
-                    tracing::warn!(error = %err, "simple runner skipped one record after sink error");
+            loop {
+                match source.poll_next()? {
+                    SourcePollResult::Data(row) => {
+                        let mut collector = SingleRowCollector::default();
+                        if let Err(err) = transform.process(crate::core::RowView::shared(row), &mut collector) {
+                            tracing::warn!(error = %err, "simple runner skipped one record after transform error");
+                            continue;
+                        }
+                        if let Some(row) = collector.row
+                            && let Err(err) = sink.invoke(row.as_ref())
+                        {
+                            tracing::warn!(error = %err, "simple runner skipped one record after sink error");
+                        }
+                    }
+                    SourcePollResult::Idle => std::thread::yield_now(),
+                    SourcePollResult::End => break,
                 }
             }
             sink.close()?;
