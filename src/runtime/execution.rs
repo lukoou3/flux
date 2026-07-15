@@ -122,9 +122,64 @@ struct RuntimeChannels {
     exchanges: BTreeMap<TaskId, ExchangeSet>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+struct InputChannelKey {
+    edge_index: usize,
+    target_task: TaskId,
+}
+
 struct RuntimeChannel {
     sender: Sender<StreamRecord>,
     input_index: usize,
+}
+
+struct InputChannelRegistry {
+    channel_capacity: usize,
+    inputs: BTreeMap<TaskId, Vec<RuntimeInput>>,
+    channels: BTreeMap<InputChannelKey, RuntimeChannel>,
+}
+
+impl InputChannelRegistry {
+    fn new(channel_capacity: usize) -> Self {
+        Self {
+            channel_capacity,
+            inputs: BTreeMap::new(),
+            channels: BTreeMap::new(),
+        }
+    }
+
+    fn add_writer(&mut self, key: InputChannelKey) -> Result<Sender<StreamRecord>> {
+        let channel = self.channels.entry(key).or_insert_with(|| {
+            let (sender, receiver) = bounded(self.channel_capacity);
+            let task_inputs = self.inputs.entry(key.target_task).or_default();
+            let input_index = task_inputs.len();
+            task_inputs.push(RuntimeInput {
+                receiver,
+                remaining_ends: 0,
+            });
+            RuntimeChannel { sender, input_index }
+        });
+
+        let task_inputs = self.inputs.get_mut(&key.target_task).ok_or_else(|| {
+            Error::message(format!(
+                "target task '{:?}' has no input channel for edge {}",
+                key.target_task, key.edge_index
+            ))
+        })?;
+        let input = task_inputs.get_mut(channel.input_index).ok_or_else(|| {
+            Error::message(format!(
+                "target task '{:?}' input channel index {} is missing",
+                key.target_task, channel.input_index
+            ))
+        })?;
+        input.remaining_ends += 1;
+
+        Ok(channel.sender.clone())
+    }
+
+    fn into_inputs(self) -> BTreeMap<TaskId, Vec<RuntimeInput>> {
+        self.inputs
+    }
 }
 
 impl RuntimeChannels {
@@ -137,8 +192,7 @@ impl RuntimeChannels {
             .iter()
             .map(|chain| (chain.id, chain.parallelism))
             .collect::<BTreeMap<_, _>>();
-        let mut channels: BTreeMap<(usize, TaskId), RuntimeChannel> = BTreeMap::new();
-        let mut inputs: BTreeMap<TaskId, Vec<RuntimeInput>> = BTreeMap::new();
+        let mut input_channels = InputChannelRegistry::new(channel_capacity);
         let mut exchanges: BTreeMap<TaskId, ExchangeSet> = BTreeMap::new();
         for (edge_index, edge) in chain_graph.edges.iter().enumerate() {
             let from_parallelism = *parallelisms
@@ -151,26 +205,10 @@ impl RuntimeChannels {
             for from_index in 0..from_parallelism {
                 let mut senders = Vec::new();
                 for to_index in target_subtasks(from_index, to_parallelism, &edge.exchange)? {
-                    let target_task = TaskId::new(edge.to, to_index);
-                    let channel = channels.entry((edge_index, target_task)).or_insert_with(|| {
-                        let (sender, receiver) = bounded(channel_capacity);
-                        let target_inputs = inputs.entry(target_task).or_default();
-                        let input_index = target_inputs.len();
-                        target_inputs.push(RuntimeInput {
-                            receiver,
-                            remaining_ends: 0,
-                        });
-                        RuntimeChannel { sender, input_index }
-                    });
-                    let sender = channel.sender.clone();
-                    let input_index = channel.input_index;
-                    let target_inputs = inputs
-                        .get_mut(&target_task)
-                        .ok_or_else(|| Error::message(format!("target task '{:?}' has no input channel", target_task)))?;
-                    let input = target_inputs.get_mut(input_index).ok_or_else(|| {
-                        Error::message(format!("target task '{:?}' input channel index {input_index} is missing", target_task))
+                    let sender = input_channels.add_writer(InputChannelKey {
+                        edge_index,
+                        target_task: TaskId::new(edge.to, to_index),
                     })?;
-                    input.remaining_ends += 1;
                     senders.push(sender);
                 }
 
@@ -180,7 +218,10 @@ impl RuntimeChannels {
                 );
             }
         }
-        Ok(Self { inputs, exchanges })
+        Ok(Self {
+            inputs: input_channels.into_inputs(),
+            exchanges,
+        })
     }
 
     fn take_inputs(&mut self, task_id: TaskId) -> Vec<RuntimeInput> {
