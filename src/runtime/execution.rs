@@ -46,8 +46,12 @@ pub(crate) struct ExecutionTask {
 impl ExecutionGraph {
     pub fn from_graph(graph: &Graph) -> Result<Self> {
         let chain_graph = ChainGraph::from_graph(graph)?;
-        validate_chain_graph(&chain_graph)?;
-        let mut channels = RuntimeChannels::new(&chain_graph, graph.application.channel_capacity)?;
+        Self::from_chain_graph(graph, &chain_graph)
+    }
+
+    pub fn from_chain_graph(graph: &Graph, chain_graph: &ChainGraph) -> Result<Self> {
+        validate_chain_graph(chain_graph)?;
+        let mut channels = RuntimeChannels::new(chain_graph, graph.application.channel_capacity)?;
         let task_count = chain_graph.chains.iter().map(|chain| chain.parallelism).sum();
         let mut tasks = Vec::with_capacity(task_count);
 

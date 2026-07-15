@@ -41,7 +41,7 @@ pub fn run() -> Result<()> {
         println!("{line}");
     }
 
-    run_chained(&graph)
+    run_chained(&graph, &chain_graph)
 }
 
 fn config_path_from_args() -> Option<PathBuf> {

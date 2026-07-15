@@ -1,10 +1,10 @@
 use std::thread::JoinHandle;
 
 use crate::error::{Error, Result};
-use crate::runtime::{ChainTask, ExecutionGraph, Graph};
+use crate::runtime::{ChainGraph, ChainTask, ExecutionGraph, Graph};
 
-pub fn run_chained(graph: &Graph) -> Result<()> {
-    ChainedRunner::new(ExecutionGraph::from_graph(graph)?).run()
+pub fn run_chained(graph: &Graph, chain_graph: &ChainGraph) -> Result<()> {
+    ChainedRunner::new(ExecutionGraph::from_chain_graph(graph, chain_graph)?).run()
 }
 
 pub struct ChainedRunner {
