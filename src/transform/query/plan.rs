@@ -104,6 +104,40 @@ mod tests {
     }
 
     #[test]
+    fn expression_root_runs_scalar_function() {
+        let schema = parse_schema("name string").unwrap();
+        let expression = crate::core::sql_utils::parse_expr("length(name)", &schema).unwrap();
+        let plan = QueryPlan::from_plan(LogicalPlan::Expression(expression)).unwrap();
+        assert_eq!(plan.output_schema().to_string(), "length(`name`) int");
+
+        let mut transform = plan.create_transform().unwrap();
+        let input = GenericRow::new(vec![Value::string("alice")]);
+        let mut collector = TestCollector::default();
+
+        transform.process(RowView::borrowed(&input), &mut collector).unwrap();
+
+        let output = collector.row.unwrap();
+        assert_eq!(output.get_int(0).unwrap(), 5);
+    }
+
+    #[test]
+    fn expression_root_runs_cast_alias_function() {
+        let schema = parse_schema("id string").unwrap();
+        let expression = crate::core::sql_utils::parse_expr("int(id)", &schema).unwrap();
+        let plan = QueryPlan::from_plan(LogicalPlan::Expression(expression)).unwrap();
+        assert_eq!(plan.output_schema().to_string(), "cast(`id` as int) int");
+
+        let mut transform = plan.create_transform().unwrap();
+        let input = GenericRow::new(vec![Value::string("42")]);
+        let mut collector = TestCollector::default();
+
+        transform.process(RowView::borrowed(&input), &mut collector).unwrap();
+
+        let output = collector.row.unwrap();
+        assert_eq!(output.get_int(0).unwrap(), 42);
+    }
+
+    #[test]
     fn reject_aggregate_plan() {
         let schema = parse_schema("id int").unwrap();
         let aggregate = LogicalPlan::Aggregate(Aggregate::new(

@@ -44,6 +44,11 @@ impl TreeNode for Expr {
             Expr::In(In { value, list }) => (value, list)
                 .map_elements(f)?
                 .update_data(|(value, list)| Expr::In(In::new(value, list))),
+            Expr::ScalarFunction(function) => {
+                let args = function.args().into_iter().cloned().collect::<Vec<_>>();
+                args.map_elements(f)?
+                    .map_data(|args| function.rewrite_args(args).map(Expr::ScalarFunction))?
+            }
             Expr::UnresolvedFunction(UnresolvedFunction { name, arguments }) => arguments
                 .map_elements(f)?
                 .update_data(|arguments| Expr::UnresolvedFunction(UnresolvedFunction { name, arguments })),

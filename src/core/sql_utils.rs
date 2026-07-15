@@ -80,4 +80,20 @@ mod tests {
 
         assert_eq!(expression.expr.to_attribute().unwrap().name, "(`age` + 1)");
     }
+
+    #[test]
+    fn analyze_scalar_function() {
+        let schema = parse_schema("id int, name string").unwrap();
+        let expression = parse_expr("length(name)", &schema).unwrap();
+
+        assert_eq!(expression.expr.to_attribute().unwrap().name, "length(`name`)");
+        assert_eq!(expression.expr.data_type(), Some(&crate::core::DataType::Int));
+    }
+
+    #[test]
+    fn reject_invalid_scalar_function_argument_type() {
+        let schema = parse_schema("id int").unwrap();
+
+        assert!(parse_expr("length(id)", &schema).is_err());
+    }
 }

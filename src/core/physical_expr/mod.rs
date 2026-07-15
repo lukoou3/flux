@@ -7,6 +7,7 @@ mod physical_expr;
 mod planner;
 mod predicate;
 mod projection;
+mod string;
 
 #[cfg(test)]
 mod tests;
@@ -20,3 +21,4 @@ pub use physical_expr::*;
 pub use planner::*;
 pub use predicate::*;
 pub use projection::*;
+pub use string::*;

@@ -22,6 +22,7 @@ pub fn create_physical_expr(expr: &Expr) -> Result<Box<dyn PhysicalExpr>> {
             let list = in_expr.list.iter().map(create_physical_expr).collect::<Result<Vec<_>>>()?;
             Ok(Box::new(In::new(create_physical_expr(&in_expr.value)?, list)))
         }
+        Expr::ScalarFunction(function) => function.create_physical_expr(),
         Expr::BinaryOperator(BinaryOperator { left, op, right }) => create_binary_physical_expr(left, *op, right),
         Expr::UnresolvedAttribute(_)
         | Expr::UnresolvedStar(_)

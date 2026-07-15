@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fmt::Debug;
 
+use crate::core::analysis::lookup_function;
 use crate::core::expr::{Alias, AttributeReference, Expr};
 use crate::core::logical_plan::{Aggregate, Expression, LogicalPlan, Project, RelationPlaceholder};
 use crate::core::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
@@ -128,6 +129,29 @@ impl AnalyzerRule for ResolveAliases {
 
     fn name(&self) -> &str {
         "ResolveAliases"
+    }
+}
+
+#[derive(Debug)]
+pub struct ResolveFunctions;
+
+impl AnalyzerRule for ResolveFunctions {
+    fn analyze(&self, plan: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
+        plan.transform_up(|plan| match plan {
+            plan if !plan.children_resolved() => Ok(Transformed::no(plan)),
+            plan => plan.map_expressions(|expr| {
+                expr.transform_up(|expr| match expr {
+                    Expr::UnresolvedFunction(function) if function.arguments.iter().all(Expr::resolved) => {
+                        lookup_function(&function.name, function.arguments).map(Transformed::yes)
+                    }
+                    expr => Ok(Transformed::no(expr)),
+                })
+            }),
+        })
+    }
+
+    fn name(&self) -> &str {
+        "ResolveFunctions"
     }
 }
 

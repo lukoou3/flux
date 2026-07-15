@@ -7,7 +7,12 @@ use crate::core::tree_node::{Transformed, TreeNode};
 use crate::core::{DataType, Value};
 use crate::error::{Error, Result};
 
+mod scalar_function;
+mod string;
 mod tree_node;
+
+pub use scalar_function::*;
+pub use string::*;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum Expr {
@@ -22,6 +27,7 @@ pub enum Expr {
     Literal(Literal),
     UnresolvedFunction(UnresolvedFunction),
     UnresolvedGenerator(UnresolvedGenerator),
+    ScalarFunction(Box<dyn ScalarFunction>),
     Not(Box<Expr>),
     IsNull(Box<Expr>),
     IsNotNull(Box<Expr>),
@@ -168,6 +174,7 @@ impl Expr {
                 vec![expr, pattern]
             }
             Expr::In(In { value, list }) => std::iter::once(value.as_ref()).chain(list).collect(),
+            Expr::ScalarFunction(function) => function.args(),
             Expr::UnresolvedFunction(UnresolvedFunction { arguments, .. })
             | Expr::UnresolvedGenerator(UnresolvedGenerator { arguments, .. }) => arguments.iter().collect(),
         }
@@ -192,6 +199,7 @@ impl Expr {
     pub fn foldable(&self) -> bool {
         match self {
             Expr::Literal(_) => true,
+            Expr::ScalarFunction(function) => function.foldable(),
             Expr::UnresolvedAttribute(_)
             | Expr::UnresolvedStar(_)
             | Expr::UnresolvedAlias(_)
@@ -212,6 +220,7 @@ impl Expr {
             Expr::Alias(alias) => alias.child.data_type(),
             Expr::Cast(cast) => Some(&cast.data_type),
             Expr::Literal(literal) => Some(&literal.data_type),
+            Expr::ScalarFunction(function) => Some(function.data_type()),
             Expr::Not(_) | Expr::IsNull(_) | Expr::IsNotNull(_) | Expr::Like(_) | Expr::RLike(_) | Expr::In(_) => {
                 Some(&DataType::Boolean)
             }
@@ -279,6 +288,7 @@ impl Expr {
             | Expr::UnresolvedGenerator(UnresolvedGenerator { name, arguments }) => {
                 format!("{}({})", name, arguments.iter().map(Expr::sql).join(", "))
             }
+            Expr::ScalarFunction(function) => function.sql(),
             Expr::Not(child) => format!("not {}", child.sql()),
             Expr::IsNull(child) => format!("{} is null", child.sql()),
             Expr::IsNotNull(child) => format!("{} is not null", child.sql()),

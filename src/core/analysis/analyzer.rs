@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use crate::core::analysis::{AnalyzerRule, ResolveAliases, ResolveReferences, ResolveRelations, type_coercion_rules};
+use crate::core::analysis::{
+    AnalyzerRule, ResolveAliases, ResolveFunctions, ResolveReferences, ResolveRelations, type_coercion_rules,
+};
 use crate::core::expr::Expr;
 use crate::core::logical_plan::{Aggregate, Filter, LogicalPlan, RelationPlaceholder};
 use crate::core::tree_node::{Transformed, TreeNode};
@@ -15,6 +17,7 @@ impl Analyzer {
         let mut rules: Vec<Box<dyn AnalyzerRule>> = vec![
             Box::new(ResolveRelations::new(temp_views)),
             Box::new(ResolveReferences),
+            Box::new(ResolveFunctions),
             Box::new(ResolveAliases),
         ];
         rules.extend(type_coercion_rules());
@@ -58,6 +61,10 @@ impl Analyzer {
                         }
                         Expr::UnresolvedGenerator(generator) => {
                             Err(Error::message(format!("cannot resolve generator '{}'", generator.name)))
+                        }
+                        Expr::ScalarFunction(function) => {
+                            function.check_input_data_types()?;
+                            Ok(Transformed::no(Expr::ScalarFunction(function)))
                         }
                         expr => Ok(Transformed::no(expr)),
                     })
