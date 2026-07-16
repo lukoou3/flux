@@ -3,6 +3,8 @@ use crate::error::{Error, Result};
 use crate::runtime::{Graph, NodeKind};
 use crate::transform::Collector;
 
+const SIMPLE_IDLE_SLEEP: std::time::Duration = std::time::Duration::from_millis(10);
+
 pub fn run_simple(graph: &Graph) -> Result<()> {
     if graph.active_sinks.len() != 1 {
         return Err(Error::message(format!(
@@ -51,7 +53,7 @@ pub fn run_simple(graph: &Graph) -> Result<()> {
                             tracing::warn!(error = %err, "simple runner skipped one record after sink error");
                         }
                     }
-                    SourcePollResult::Idle => std::thread::yield_now(),
+                    SourcePollResult::Idle => std::thread::sleep(SIMPLE_IDLE_SLEEP),
                     SourcePollResult::End => break,
                 }
             }
@@ -99,7 +101,7 @@ pub fn run_simple(graph: &Graph) -> Result<()> {
                             tracing::warn!(error = %err, "simple runner skipped one record after sink error");
                         }
                     }
-                    SourcePollResult::Idle => std::thread::yield_now(),
+                    SourcePollResult::Idle => std::thread::sleep(SIMPLE_IDLE_SLEEP),
                     SourcePollResult::End => break,
                 }
             }
