@@ -1,3 +1,4 @@
+mod arithmetic;
 mod attribute;
 mod binary;
 mod cast;
@@ -15,6 +16,7 @@ mod string;
 #[cfg(test)]
 mod tests;
 
+pub use arithmetic::*;
 pub use attribute::*;
 pub use binary::*;
 pub use cast::*;

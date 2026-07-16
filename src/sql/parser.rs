@@ -4,7 +4,7 @@ use pest::iterators::{Pair, Pairs};
 use pest_derive::Parser;
 use std::sync::Arc;
 
-use crate::core::expr::{CaseWhen, Expr, Operator, UnresolvedExtractValue};
+use crate::core::expr::{BitwiseNot, CaseWhen, Expr, Operator, UnaryMinus, UnresolvedExtractValue};
 use crate::core::logical_plan::{Filter, LogicalPlan, Project, SubqueryAlias};
 use crate::core::{DataType, Field};
 use crate::error::{Error, Result};
@@ -270,7 +270,8 @@ fn parse_unary_expression(pair: Pair<Rule>) -> Result<Ast> {
     let expr = parse_expression(next_pair(&mut pairs, "unary expression")?)?;
     match op.as_rule() {
         Rule::PLUS => Ok(Ast::Expr(expr)),
-        Rule::MINUS => Ok(Ast::Expr(Expr::int_lit(0).binary(Operator::Minus, expr))),
+        Rule::MINUS => Ok(Ast::Expr(Expr::ScalarFunction(Box::new(UnaryMinus::new(expr))))),
+        Rule::TILDE => Ok(Ast::Expr(Expr::ScalarFunction(Box::new(BitwiseNot::new(expr))))),
         _ => Err(Error::message(format!("unsupported unary operator {:?}", op.as_rule()))),
     }
 }
@@ -603,6 +604,21 @@ mod tests {
             expr,
             Expr::BinaryOperator(crate::core::expr::BinaryOperator { op: Operator::Eq, .. })
         ));
+    }
+
+    #[test]
+    fn parse_unary_arithmetic_functions() {
+        let neg = parse_expr("-id").unwrap();
+        let Expr::ScalarFunction(function) = neg else {
+            panic!("expected scalar function");
+        };
+        assert_eq!(function.name(), "negative");
+
+        let bit_not = parse_expr("~id").unwrap();
+        let Expr::ScalarFunction(function) = bit_not else {
+            panic!("expected scalar function");
+        };
+        assert_eq!(function.name(), "bit_not");
     }
 
     #[test]

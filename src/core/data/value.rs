@@ -303,13 +303,17 @@ impl PartialOrd for Value {
 }
 
 fn row_partial_cmp(left: &dyn Row, right: &dyn Row) -> Option<Ordering> {
-    for index in 0..left.len().min(right.len()) {
+    if left.len() != right.len() {
+        return None;
+    }
+
+    for index in 0..left.len() {
         match left.get(index).partial_cmp(right.get(index))? {
             Ordering::Equal => {}
             ordering => return Some(ordering),
         }
     }
-    left.len().partial_cmp(&right.len())
+    Some(Ordering::Equal)
 }
 
 #[cfg(test)]
@@ -327,5 +331,13 @@ mod tests {
         assert_eq!(struct_row.get(0), &Value::long(2));
         assert_eq!(struct_row.get(1), &array);
         assert_eq!(struct_value.to_string(), "struct(2, [1, 'a'])");
+    }
+
+    #[test]
+    fn struct_values_with_different_lengths_are_not_orderable() {
+        let left = Value::struct_from_values(vec![Value::int(1)]);
+        let right = Value::struct_from_values(vec![Value::int(1), Value::int(2)]);
+
+        assert_eq!(left.partial_cmp(&right), None);
     }
 }

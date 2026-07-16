@@ -8,6 +8,7 @@ use crate::core::tree_node::{Transformed, TreeNode};
 use crate::core::{DataType, Value};
 use crate::error::{Error, Result};
 
+mod arithmetic;
 mod complex_type_extractor;
 mod conditional;
 mod math;
@@ -15,6 +16,7 @@ mod scalar_function;
 mod string;
 mod tree_node;
 
+pub use arithmetic::*;
 pub use complex_type_extractor::*;
 pub use conditional::*;
 pub use math::*;

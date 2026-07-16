@@ -252,6 +252,32 @@ mod tests {
     }
 
     #[test]
+    fn expression_root_runs_arithmetic_functions() {
+        let schema = parse_schema("id int, bits int, name string").unwrap();
+        let plan = QueryPlan::compile(
+            "select -id as neg_id, ~bits as flipped_bits, least(id, 2L, null) as low_id, greatest(name, 'Bob') as max_name from tbl",
+            &schema,
+        )
+        .unwrap();
+        assert_eq!(
+            plan.output_schema().to_string(),
+            "neg_id int, flipped_bits int, low_id long, max_name string"
+        );
+
+        let mut transform = plan.create_transform().unwrap();
+        let input = GenericRow::new(vec![Value::int(5), Value::int(5), Value::string("Alice")]);
+        let mut collector = TestCollector::default();
+
+        transform.process(RowView::borrowed(&input), &mut collector).unwrap();
+
+        let output = collector.row.unwrap();
+        assert_eq!(output.get_int(0).unwrap(), -5);
+        assert_eq!(output.get_int(1).unwrap(), !5);
+        assert_eq!(output.get_long(2).unwrap(), 2);
+        assert_eq!(output.get_string(3).unwrap(), "Bob");
+    }
+
+    #[test]
     fn expression_root_runs_cast_alias_function() {
         let schema = parse_schema("id string").unwrap();
         let expression = crate::core::sql_utils::parse_expr("int(id)", &schema).unwrap();

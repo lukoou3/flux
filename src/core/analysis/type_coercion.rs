@@ -1,6 +1,6 @@
 use crate::core::DataType;
 use crate::core::analysis::AnalyzerRule;
-use crate::core::expr::{BinaryOperator, CaseWhen, ExpectedInputType, Expr, If, In, Like, Operator};
+use crate::core::expr::{BinaryOperator, CaseWhen, ExpectedInputType, Expr, Greatest, If, In, Least, Like, Operator};
 use crate::core::logical_plan::LogicalPlan;
 use crate::core::tree_node::Transformed;
 use crate::error::Result;
@@ -10,6 +10,7 @@ pub fn type_coercion_rules() -> Vec<Box<dyn AnalyzerRule>> {
         Box::new(InConversion),
         Box::new(CaseWhenCoercion),
         Box::new(IfCoercion),
+        Box::new(LeastGreatestCoercion),
         Box::new(PromoteStrings),
         Box::new(FunctionArgumentConversion),
         Box::new(ImplicitTypeCasts),
@@ -121,6 +122,64 @@ impl AnalyzerRule for IfCoercion {
     fn name(&self) -> &str {
         "IfCoercion"
     }
+}
+
+#[derive(Debug)]
+pub struct LeastGreatestCoercion;
+
+impl AnalyzerRule for LeastGreatestCoercion {
+    fn analyze(&self, plan: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
+        plan.transform_up_expressions(|expr| match expr {
+            expr if !expr.children_resolved() => Ok(Transformed::no(expr)),
+            Expr::ScalarFunction(function) => {
+                if let Some(least) = function.as_any().downcast_ref::<Least>() {
+                    match coerce_orderable_children(least.children.clone(), |children| {
+                        Expr::ScalarFunction(Box::new(Least::new(children)))
+                    }) {
+                        Some(result) => result,
+                        None => Ok(Transformed::no(Expr::ScalarFunction(function))),
+                    }
+                } else if let Some(greatest) = function.as_any().downcast_ref::<Greatest>() {
+                    match coerce_orderable_children(greatest.children.clone(), |children| {
+                        Expr::ScalarFunction(Box::new(Greatest::new(children)))
+                    }) {
+                        Some(result) => result,
+                        None => Ok(Transformed::no(Expr::ScalarFunction(function))),
+                    }
+                } else {
+                    Ok(Transformed::no(Expr::ScalarFunction(function)))
+                }
+            }
+            expr => Ok(Transformed::no(expr)),
+        })
+    }
+
+    fn name(&self) -> &str {
+        "LeastGreatestCoercion"
+    }
+}
+
+fn coerce_orderable_children(children: Vec<Expr>, build: impl FnOnce(Vec<Expr>) -> Expr) -> Option<Result<Transformed<Expr>>> {
+    let types = children
+        .iter()
+        .map(|child| child.data_type().cloned())
+        .collect::<Option<Vec<_>>>()?;
+    let common_type = find_wider_common_type(types)?;
+    if !common_type.is_orderable() {
+        return None;
+    }
+
+    let mut changed = false;
+    let children = children
+        .into_iter()
+        .map(|child| {
+            let new_child = cast_if_not_same_type(child.clone(), &common_type);
+            changed |= new_child != child;
+            new_child
+        })
+        .collect::<Vec<_>>();
+
+    Some(Ok(Transformed::new_transformed(build(children), changed)))
 }
 
 #[derive(Debug)]
