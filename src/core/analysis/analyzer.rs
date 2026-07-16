@@ -1,10 +1,9 @@
-use std::collections::HashMap;
-
 use crate::core::analysis::{
     AnalyzerRule, ResolveAliases, ResolveFunctions, ResolveReferences, ResolveRelations, type_coercion_rules,
 };
 use crate::core::expr::Expr;
-use crate::core::logical_plan::{Aggregate, Filter, LogicalPlan, RelationPlaceholder};
+use crate::core::logical_plan::{Aggregate, Filter, LogicalPlan};
+use crate::core::session::Session;
 use crate::core::tree_node::{Transformed, TreeNode};
 use crate::error::{Error, Result};
 
@@ -13,9 +12,9 @@ pub struct Analyzer {
 }
 
 impl Analyzer {
-    pub fn new(temp_views: HashMap<String, RelationPlaceholder>) -> Self {
+    pub fn new(session: Session) -> Self {
         let mut rules: Vec<Box<dyn AnalyzerRule>> = vec![
-            Box::new(ResolveRelations::new(temp_views)),
+            Box::new(ResolveRelations::new(session)),
             Box::new(ResolveReferences),
             Box::new(ResolveFunctions),
             Box::new(ResolveAliases),

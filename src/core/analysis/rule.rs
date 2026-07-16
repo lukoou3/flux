@@ -3,7 +3,8 @@ use std::fmt::Debug;
 
 use crate::core::analysis::lookup_function;
 use crate::core::expr::{Alias, AttributeReference, Expr, GetArrayItem, GetStructField, Literal};
-use crate::core::logical_plan::{Aggregate, Expression, LogicalPlan, Project, RelationPlaceholder};
+use crate::core::logical_plan::{Aggregate, Expression, LogicalPlan, LookupRelation, Project, RelationPlaceholder};
+use crate::core::session::Session;
 use crate::core::tree_node::{Transformed, TreeNode, TreeNodeRecursion};
 use crate::core::{DataType, Value};
 use crate::error::{Error, Result};
@@ -16,42 +17,51 @@ pub trait AnalyzerRule: Debug {
 
 #[derive(Debug)]
 pub struct ResolveRelations {
-    temp_views: HashMap<String, RelationPlaceholder>,
+    session: Session,
 }
 
 impl ResolveRelations {
-    pub fn new(temp_views: HashMap<String, RelationPlaceholder>) -> Self {
-        Self { temp_views }
+    pub fn new(session: Session) -> Self {
+        Self { session }
     }
 }
 
 impl AnalyzerRule for ResolveRelations {
     fn analyze(&self, plan: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
         plan.transform_up(|plan| match &plan {
-            LogicalPlan::UnresolvedRelation(ident) => {
-                let key = ident.to_ascii_lowercase();
-                match self.temp_views.get(&key).or_else(|| self.temp_views.get(ident)) {
-                    Some(relation) => {
-                        let qualifier = vec![ident.clone()];
-                        let output = relation
-                            .output
-                            .iter()
-                            .map(|attribute| attribute.with_qualifier(qualifier.clone()))
-                            .collect();
-                        Ok(Transformed::yes(LogicalPlan::RelationPlaceholder(RelationPlaceholder::new(
-                            relation.name.clone(),
-                            output,
-                        ))))
-                    }
-                    None => Ok(Transformed::no(plan)),
-                }
-            }
+            LogicalPlan::UnresolvedRelation(ident) => match self.session.resolve_relation(ident) {
+                Some(relation) => Ok(Transformed::yes(qualify_relation(relation, ident))),
+                None => Ok(Transformed::no(plan)),
+            },
             _ => Ok(Transformed::no(plan)),
         })
     }
 
     fn name(&self) -> &str {
         "ResolveRelations"
+    }
+}
+
+fn qualify_relation(relation: LogicalPlan, qualifier: &str) -> LogicalPlan {
+    let qualifier = vec![qualifier.to_string()];
+    match relation {
+        LogicalPlan::RelationPlaceholder(relation) => LogicalPlan::RelationPlaceholder(RelationPlaceholder::new(
+            relation.name,
+            relation
+                .output
+                .into_iter()
+                .map(|attribute| attribute.with_qualifier(qualifier.clone()))
+                .collect(),
+        )),
+        LogicalPlan::LookupRelation(relation) => LogicalPlan::LookupRelation(LookupRelation::new(
+            relation.name,
+            relation
+                .output
+                .into_iter()
+                .map(|attribute| attribute.with_qualifier(qualifier.clone()))
+                .collect(),
+        )),
+        relation => relation,
     }
 }
 

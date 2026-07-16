@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::core::Schema;
@@ -6,18 +5,23 @@ use crate::core::analysis::Analyzer;
 use crate::core::expr::Expr;
 use crate::core::logical_plan::{Expression, Filter, LogicalPlan, RelationPlaceholder};
 use crate::core::optimizer::Optimizer;
+use crate::core::session::Session;
 use crate::error::{Error, Result};
 use crate::sql;
 
 pub fn sql_plan(sql_text: &str, schema: &Schema) -> Result<LogicalPlan> {
+    sql_plan_with_session(sql_text, schema, &Session::new())
+}
+
+pub fn sql_plan_with_session(sql_text: &str, schema: &Schema, base_session: &Session) -> Result<LogicalPlan> {
     let plan = sql::parse_query(sql_text)?;
-    analyze_and_optimize(plan, temp_views(schema))
+    analyze_and_optimize(plan, session_with_input(base_session, schema)?)
 }
 
 pub fn parse_filter(condition: &str, schema: &Schema) -> Result<Filter> {
     let condition = sql::parse_expr(condition)?;
     let plan = LogicalPlan::Filter(Filter::new(condition, Arc::new(relation(schema))));
-    match analyze_and_optimize(plan, HashMap::new())? {
+    match analyze_and_optimize(plan, Session::new())? {
         LogicalPlan::Filter(filter) => Ok(filter),
         plan => Err(Error::message(format!("expected filter plan, got {plan:?}"))),
     }
@@ -30,19 +34,21 @@ pub fn parse_expr(sql_text: &str, schema: &Schema) -> Result<Expression> {
         expr => Expr::UnresolvedAlias(Box::new(expr)),
     };
     let plan = LogicalPlan::Expression(Expression::new(expr, Arc::new(relation(schema))));
-    match analyze_and_optimize(plan, HashMap::new())? {
+    match analyze_and_optimize(plan, Session::new())? {
         LogicalPlan::Expression(expression) => Ok(expression),
         plan => Err(Error::message(format!("expected expression plan, got {plan:?}"))),
     }
 }
 
-fn analyze_and_optimize(plan: LogicalPlan, temp_views: HashMap<String, RelationPlaceholder>) -> Result<LogicalPlan> {
-    let plan = Analyzer::new(temp_views).analyze(plan)?;
+fn analyze_and_optimize(plan: LogicalPlan, session: Session) -> Result<LogicalPlan> {
+    let plan = Analyzer::new(session).analyze(plan)?;
     Optimizer::new().optimize(plan)
 }
 
-fn temp_views(schema: &Schema) -> HashMap<String, RelationPlaceholder> {
-    HashMap::from([("tbl".to_string(), relation_placeholder("tbl", schema))])
+fn session_with_input(base_session: &Session, schema: &Schema) -> Result<Session> {
+    let mut session = base_session.clone();
+    session.register_temp_view("tbl", schema.clone())?;
+    Ok(session)
 }
 
 fn relation(schema: &Schema) -> LogicalPlan {
@@ -174,5 +180,38 @@ mod tests {
 
         assert_eq!(expression.expr.to_attribute().unwrap().name, "`tags`[0]");
         assert_eq!(expression.expr.data_type(), Some(&crate::core::DataType::String));
+    }
+
+    #[test]
+    fn analyze_lookup_join_from_session() {
+        let schema = parse_schema("id int, cate_id int").unwrap();
+        let lookup_schema = parse_schema("cate_id int, cate_name string").unwrap();
+        let mut session = Session::new();
+        session.register_lookup("category_lookup", lookup_schema).unwrap();
+
+        let plan = sql_plan_with_session(
+            "select a.id, b.cate_name from tbl a left join category_lookup b on a.cate_id = b.cate_id",
+            &schema,
+            &session,
+        )
+        .unwrap();
+
+        let output = plan.output().unwrap();
+        assert_eq!(output[0].name, "id");
+        assert_eq!(output[1].name, "cate_name");
+        assert!(contains_lookup_relation(&plan));
+    }
+
+    fn contains_lookup_relation(plan: &LogicalPlan) -> bool {
+        match plan {
+            LogicalPlan::LookupRelation(_) => true,
+            LogicalPlan::Project(project) => contains_lookup_relation(&project.child),
+            LogicalPlan::Filter(filter) => contains_lookup_relation(&filter.child),
+            LogicalPlan::Aggregate(aggregate) => contains_lookup_relation(&aggregate.child),
+            LogicalPlan::SubqueryAlias(alias) => contains_lookup_relation(&alias.child),
+            LogicalPlan::Join(join) => contains_lookup_relation(&join.left) || contains_lookup_relation(&join.right),
+            LogicalPlan::Expression(expression) => contains_lookup_relation(&expression.child),
+            LogicalPlan::RelationPlaceholder(_) | LogicalPlan::UnresolvedRelation(_) | LogicalPlan::OneRowRelation => false,
+        }
     }
 }

@@ -1,5 +1,5 @@
 use crate::core::logical_plan::LogicalPlan;
-use crate::core::{RowView, Schema};
+use crate::core::{RowView, Schema, Session};
 use crate::error::Result;
 use crate::transform::operator::{ProcessOperator, build_process_operator_chain, output_schema_from_plan, validate_row_plan};
 use crate::transform::{Collector, Transform};
@@ -13,6 +13,10 @@ pub struct QueryPlan {
 impl QueryPlan {
     pub fn compile(sql: &str, input_schema: &Schema) -> Result<Self> {
         Self::from_plan(crate::core::sql_utils::sql_plan(sql, input_schema)?)
+    }
+
+    pub fn compile_with_session(sql: &str, input_schema: &Schema, session: &Session) -> Result<Self> {
+        Self::from_plan(crate::core::sql_utils::sql_plan_with_session(sql, input_schema, session)?)
     }
 
     pub fn from_plan(plan: LogicalPlan) -> Result<Self> {
