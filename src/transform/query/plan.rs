@@ -1,3 +1,4 @@
+use crate::config::BuildContext;
 use crate::core::logical_plan::LogicalPlan;
 use crate::core::{RowView, Schema, Session};
 use crate::error::Result;
@@ -8,6 +9,7 @@ use crate::transform::{Collector, Transform};
 pub struct QueryPlan {
     plan: LogicalPlan,
     output_schema: Schema,
+    context: BuildContext,
 }
 
 impl QueryPlan {
@@ -16,13 +18,32 @@ impl QueryPlan {
     }
 
     pub fn compile_with_session(sql: &str, input_schema: &Schema, session: &Session) -> Result<Self> {
-        Self::from_plan(crate::core::sql_utils::sql_plan_with_session(sql, input_schema, session)?)
+        let context = BuildContext {
+            session: session.clone(),
+            ..BuildContext::default()
+        };
+        Self::compile_with_context(sql, input_schema, context)
+    }
+
+    pub fn compile_with_context(sql: &str, input_schema: &Schema, context: BuildContext) -> Result<Self> {
+        Self::from_plan_with_context(
+            crate::core::sql_utils::sql_plan_with_session(sql, input_schema, &context.session)?,
+            context,
+        )
     }
 
     pub fn from_plan(plan: LogicalPlan) -> Result<Self> {
+        Self::from_plan_with_context(plan, BuildContext::default())
+    }
+
+    pub fn from_plan_with_context(plan: LogicalPlan, context: BuildContext) -> Result<Self> {
         validate_row_plan(&plan)?;
         let output_schema = output_schema_from_plan(&plan)?;
-        Ok(Self { plan, output_schema })
+        Ok(Self {
+            plan,
+            output_schema,
+            context,
+        })
     }
 
     pub fn output_schema(&self) -> &Schema {
@@ -31,7 +52,7 @@ impl QueryPlan {
 
     pub fn create_transform(&self) -> Result<QueryTransform> {
         Ok(QueryTransform {
-            operator: build_process_operator_chain(self.plan.clone())?,
+            operator: build_process_operator_chain(self.plan.clone(), &self.context)?,
         })
     }
 }
@@ -41,18 +62,31 @@ pub struct QueryTransform {
 }
 
 impl Transform for QueryTransform {
+    fn open(&mut self, context: &crate::runtime::RuntimeContext) -> Result<()> {
+        self.operator.open(context)
+    }
+
     fn process(&mut self, row: RowView<'_>, collector: &mut dyn Collector) -> Result<()> {
         self.operator.process(row.as_row(), collector)
+    }
+
+    fn close(&mut self) -> Result<()> {
+        self.operator.close()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, HashMap};
+    use std::fmt::Debug;
     use std::sync::Arc;
 
+    use crate::config::{BuildContext, LookupProvider};
+    use crate::connector::LookupFunction;
     use crate::core::expr::Expr;
     use crate::core::logical_plan::{Aggregate, LogicalPlan};
-    use crate::core::{GenericRow, RowView, Value, parse_schema};
+    use crate::core::{GenericRow, Row, RowRef, RowView, Schema, Value, parse_schema};
+    use crate::runtime::RuntimeContext;
     use crate::transform::Collector;
 
     use super::*;
@@ -354,6 +388,69 @@ mod tests {
         assert!(QueryPlan::from_plan(aggregate).is_err());
     }
 
+    #[test]
+    fn lookup_left_join_expands_matches_and_outputs_null_when_missing() {
+        let input_schema = parse_schema("id int, cate_id int").unwrap();
+        let lookup_schema = parse_schema("cate_id int, cate_name string").unwrap();
+        let mut rows = HashMap::new();
+        rows.insert(
+            10,
+            vec![
+                GenericRow::new(vec![Value::int(10), Value::string("first")]).into_row_ref(),
+                GenericRow::new(vec![Value::int(10), Value::string("second")]).into_row_ref(),
+            ],
+        );
+        let context = lookup_context("category_lookup", lookup_schema, rows);
+        let plan = QueryPlan::compile_with_context(
+            "select a.id, b.cate_name from tbl a left join category_lookup b on a.cate_id = b.cate_id",
+            &input_schema,
+            context,
+        )
+        .unwrap();
+        assert_eq!(plan.output_schema().to_string(), "id int, cate_name string");
+
+        let mut transform = plan.create_transform().unwrap();
+        transform.open(&runtime_context()).unwrap();
+
+        let mut collector = VecCollector::default();
+        let matched = GenericRow::new(vec![Value::int(1), Value::int(10)]);
+        transform.process(RowView::borrowed(&matched), &mut collector).unwrap();
+
+        assert_eq!(collector.rows.len(), 2);
+        assert_eq!(collector.rows[0].get_int(0).unwrap(), 1);
+        assert_eq!(collector.rows[0].get_string(1).unwrap(), "first");
+        assert_eq!(collector.rows[1].get_int(0).unwrap(), 1);
+        assert_eq!(collector.rows[1].get_string(1).unwrap(), "second");
+
+        let missing = GenericRow::new(vec![Value::int(2), Value::int(99)]);
+        transform.process(RowView::borrowed(&missing), &mut collector).unwrap();
+
+        assert_eq!(collector.rows.len(), 3);
+        assert_eq!(collector.rows[2].get_int(0).unwrap(), 2);
+        assert!(collector.rows[2].is_null(1));
+        transform.close().unwrap();
+    }
+
+    #[test]
+    fn lookup_inner_join_drops_missing_rows() {
+        let input_schema = parse_schema("id int, cate_id int").unwrap();
+        let lookup_schema = parse_schema("cate_id int, cate_name string").unwrap();
+        let context = lookup_context("category_lookup", lookup_schema, HashMap::new());
+        let plan = QueryPlan::compile_with_context(
+            "select a.id, b.cate_name from tbl a join category_lookup b on a.cate_id = b.cate_id",
+            &input_schema,
+            context,
+        )
+        .unwrap();
+
+        let mut transform = plan.create_transform().unwrap();
+        let mut collector = VecCollector::default();
+        let missing = GenericRow::new(vec![Value::int(2), Value::int(99)]);
+        transform.process(RowView::borrowed(&missing), &mut collector).unwrap();
+
+        assert!(collector.rows.is_empty());
+    }
+
     #[derive(Default)]
     struct TestCollector {
         row: Option<crate::core::RowRef>,
@@ -364,6 +461,68 @@ mod tests {
             assert!(output.is_none());
             self.row = Some(row.into_row_ref());
             Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct VecCollector {
+        rows: Vec<RowRef>,
+    }
+
+    impl Collector for VecCollector {
+        fn collect(&mut self, output: Option<&str>, row: RowView<'_>) -> Result<()> {
+            assert!(output.is_none());
+            self.rows.push(row.into_row_ref());
+            Ok(())
+        }
+    }
+
+    fn lookup_context(name: &str, schema: Schema, rows: HashMap<i32, Vec<RowRef>>) -> BuildContext {
+        let mut session = crate::core::Session::new();
+        session.register_lookup(name.to_string(), schema.clone()).unwrap();
+        let mut lookups = BTreeMap::new();
+        lookups.insert(name.to_string(), Box::new(TestLookupProvider { schema, rows }) as Box<dyn LookupProvider>);
+        BuildContext { session, lookups }
+    }
+
+    fn runtime_context() -> RuntimeContext {
+        RuntimeContext {
+            task_name: "query-0".to_string(),
+            operator_name: "query".to_string(),
+            subtask_index: 0,
+            subtask_parallelism: 1,
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    struct TestLookupProvider {
+        schema: Schema,
+        rows: HashMap<i32, Vec<RowRef>>,
+    }
+
+    impl LookupProvider for TestLookupProvider {
+        fn name(&self) -> &str {
+            "category_lookup"
+        }
+
+        fn schema(&self) -> &Schema {
+            &self.schema
+        }
+
+        fn create_lookup_function(&self, keys: Vec<usize>) -> Result<Box<dyn LookupFunction>> {
+            assert_eq!(keys, vec![0]);
+            Ok(Box::new(TestLookupFunction { rows: self.rows.clone() }))
+        }
+    }
+
+    #[derive(Debug)]
+    struct TestLookupFunction {
+        rows: HashMap<i32, Vec<RowRef>>,
+    }
+
+    impl LookupFunction for TestLookupFunction {
+        fn lookup<'a>(&'a mut self, key: &dyn Row) -> Result<Option<&'a [RowRef]>> {
+            Ok(self.rows.get(&key.get_int(0)?).map(Vec::as_slice))
         }
     }
 }

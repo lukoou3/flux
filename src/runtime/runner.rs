@@ -102,15 +102,15 @@ pub fn run_simple(graph: &Graph) -> Result<()> {
             loop {
                 match source.poll_next()? {
                     SourcePollResult::Data(row) => {
-                        let mut collector = SingleRowCollector::default();
+                        let mut collector = RowsCollector::default();
                         if let Err(err) = transform.process(crate::core::RowView::shared(row), &mut collector) {
                             tracing::warn!(error = %err, "simple runner skipped one record after transform error");
                             continue;
                         }
-                        if let Some(row) = collector.row
-                            && let Err(err) = sink.invoke(row.as_ref())
-                        {
-                            tracing::warn!(error = %err, "simple runner skipped one record after sink error");
+                        for row in collector.rows {
+                            if let Err(err) = sink.invoke(row.as_ref()) {
+                                tracing::warn!(error = %err, "simple runner skipped one record after sink error");
+                            }
                         }
                     }
                     SourcePollResult::Idle => std::thread::sleep(SIMPLE_IDLE_SLEEP),
@@ -143,18 +143,16 @@ fn source_node_name(node: &crate::runtime::GraphNode) -> String {
 }
 
 #[derive(Default)]
-struct SingleRowCollector {
-    row: Option<crate::core::RowRef>,
+struct RowsCollector {
+    rows: Vec<crate::core::RowRef>,
 }
 
-impl Collector for SingleRowCollector {
+impl Collector for RowsCollector {
     fn collect(&mut self, output: Option<&str>, row: crate::core::RowView<'_>) -> Result<()> {
         if output.is_some() {
             return Err(Error::message("simple runner only supports default transform output"));
         }
-        if self.row.replace(row.into_row_ref()).is_some() {
-            return Err(Error::message("simple runner only supports one output row per input row"));
-        }
+        self.rows.push(row.into_row_ref());
         Ok(())
     }
 }

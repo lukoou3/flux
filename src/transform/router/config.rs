@@ -63,7 +63,7 @@ impl TransformConfig for RouterTransformConfig {
             let query = route
                 .sql
                 .as_deref()
-                .map(|sql| QueryPlan::compile_with_session(sql, input_schema, &context.session))
+                .map(|sql| QueryPlan::compile_with_context(sql, input_schema, context.clone()))
                 .transpose()?;
             let output_schema = query
                 .as_ref()

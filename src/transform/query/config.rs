@@ -22,7 +22,7 @@ impl TransformConfig for QueryTransformConfig {
 
     fn build(&self, name: &str, input_schemas: Vec<InputSchema>, context: &BuildContext) -> Result<Box<dyn TransformProvider>> {
         let input_schema = single_input_schema("query transform", name, &input_schemas)?;
-        let plan = QueryPlan::compile_with_session(&self.sql, input_schema, &context.session)?;
+        let plan = QueryPlan::compile_with_context(&self.sql, input_schema, context.clone())?;
         Ok(Box::new(QueryTransformProvider {
             name: name.to_string(),
             sql: self.sql.clone(),

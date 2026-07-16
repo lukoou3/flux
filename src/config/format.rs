@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::Schema;
 use crate::error::{Error, Result};
 use crate::format::csv::CsvDecoder;
-use crate::format::json::JsonEncoder;
+use crate::format::json::{JsonDecoder, JsonEncoder};
 use crate::format::{Decoder, Encoder};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -23,7 +23,7 @@ impl FormatConfig {
     pub fn create_decoder(&self, schema: Schema) -> Result<Box<dyn Decoder>> {
         match self.kind {
             FormatKind::Csv => Ok(Box::new(CsvDecoder::new(schema))),
-            FormatKind::Json => Err(Error::message("json decoder is not implemented yet")),
+            FormatKind::Json => Ok(Box::new(JsonDecoder::new(schema))),
         }
     }
 
