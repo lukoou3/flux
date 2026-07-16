@@ -5,7 +5,7 @@ use crate::connector::SourcePollResult;
 use crate::core::RowView;
 use crate::error::{Error, Result};
 use crate::runtime::{
-    ExchangeSet, ExecutionTask, RuntimeInput, RuntimeOperator, RuntimeOperatorSpec, ShutdownToken, StreamRecord,
+    ExchangeSet, ExecutionTask, RuntimeContext, RuntimeInput, RuntimeOperator, RuntimeOperatorSpec, ShutdownToken, StreamRecord,
     create_runtime_operators,
 };
 use crate::transform::Collector;
@@ -14,6 +14,8 @@ const SOURCE_IDLE_WAIT: Duration = Duration::from_millis(10);
 
 pub(crate) struct ChainTask {
     name: String,
+    subtask_index: u16,
+    subtask_parallelism: u16,
     operator_specs: Vec<RuntimeOperatorSpec>,
     inputs: Vec<RuntimeInput>,
     exchanges: ExchangeSet,
@@ -24,6 +26,8 @@ impl ChainTask {
     pub(crate) fn from_execution_task(task: ExecutionTask, shutdown: ShutdownToken) -> Self {
         Self {
             name: task.name,
+            subtask_index: task.subtask_index,
+            subtask_parallelism: task.subtask_parallelism,
             operator_specs: task.operator_specs,
             inputs: task.inputs,
             exchanges: task.exchanges,
@@ -36,8 +40,13 @@ impl ChainTask {
     }
 
     pub(crate) fn run(self) -> Result<()> {
+        let operator_names = self
+            .operator_specs
+            .iter()
+            .map(|spec| spec.name().to_string())
+            .collect::<Vec<_>>();
         let mut operators = create_runtime_operators(self.operator_specs)?;
-        open_operators(&mut operators)?;
+        open_operators(&mut operators, &operator_names, &self.name, self.subtask_index, self.subtask_parallelism)?;
         let result = if self.inputs.is_empty() {
             run_source_chain(&self.name, &mut operators, self.exchanges, &self.shutdown)
         } else {
@@ -144,12 +153,32 @@ fn process_operators(operators: &mut [RuntimeOperator], row: RowView<'_>, exchan
     }
 }
 
-fn open_operators(operators: &mut [RuntimeOperator]) -> Result<()> {
-    for operator in operators {
+fn open_operators(
+    operators: &mut [RuntimeOperator],
+    operator_names: &[String],
+    task_name: &str,
+    subtask_index: u16,
+    subtask_parallelism: u16,
+) -> Result<()> {
+    if operators.len() != operator_names.len() {
+        return Err(Error::message(format!(
+            "operator count {} does not match operator name count {}",
+            operators.len(),
+            operator_names.len()
+        )));
+    }
+
+    for (operator, operator_name) in operators.iter_mut().zip(operator_names) {
+        let context = RuntimeContext {
+            task_name: task_name.to_string(),
+            operator_name: operator_name.clone(),
+            subtask_index,
+            subtask_parallelism,
+        };
         match operator {
-            RuntimeOperator::Source(source) => source.open()?,
-            RuntimeOperator::Transform(transform) => transform.open()?,
-            RuntimeOperator::Sink(sink) => sink.open()?,
+            RuntimeOperator::Source(source) => source.open(&context)?,
+            RuntimeOperator::Transform(transform) => transform.open(&context)?,
+            RuntimeOperator::Sink(sink) => sink.open(&context)?,
         }
     }
     Ok(())

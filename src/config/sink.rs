@@ -11,7 +11,7 @@ use crate::error::Result;
 pub struct SinkOuter {
     pub inputs: Vec<String>,
     #[serde(default)]
-    pub parallelism: Option<usize>,
+    pub parallelism: Option<u16>,
     #[serde(flatten)]
     pub inner: BoxedSinkConfig,
 }

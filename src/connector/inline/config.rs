@@ -165,6 +165,7 @@ mod tests {
     use crate::config::FormatKind;
     use crate::connector::SourcePollResult;
     use crate::core::{Value, parse_schema};
+    use crate::runtime::RuntimeContext;
 
     use super::*;
 
@@ -185,7 +186,7 @@ mod tests {
 
         let provider = config.build("inline", schema).unwrap();
         let mut source = provider.create_source().unwrap();
-        source.open().unwrap();
+        source.open(&test_context()).unwrap();
 
         let SourcePollResult::Data(first) = source.poll_next().unwrap() else {
             panic!("expected first row");
@@ -214,12 +215,49 @@ mod tests {
 
         let provider = config.build("inline", schema).unwrap();
         let mut source = provider.create_source().unwrap();
-        source.open().unwrap();
+        source.open(&test_context()).unwrap();
 
         let SourcePollResult::Data(row) = source.poll_next().unwrap() else {
             panic!("expected row");
         };
         assert_eq!(row.get(0), &Value::int(3));
         assert_eq!(row.get(1), &Value::string("Carol"));
+    }
+
+    #[test]
+    fn inline_source_splits_number_of_rows_by_subtask() {
+        let schema = parse_schema("id int").unwrap();
+        let config = InlineSourceConfig {
+            data: InlineData::Many(vec![
+                serde_yaml::Value::String("1".to_string()),
+                serde_yaml::Value::String("2".to_string()),
+            ]),
+            data_type: InlineDataType::String,
+            format: FormatConfig { kind: FormatKind::Csv },
+            rows_per_second: -1,
+            number_of_rows: 5,
+            millis_per_row: 0,
+        };
+
+        let provider = config.build("inline", schema).unwrap();
+        let mut source = provider.create_source().unwrap();
+        source.open(&test_context_for(1, 2)).unwrap();
+
+        assert!(matches!(source.poll_next().unwrap(), SourcePollResult::Data(_)));
+        assert!(matches!(source.poll_next().unwrap(), SourcePollResult::Data(_)));
+        assert!(matches!(source.poll_next().unwrap(), SourcePollResult::End));
+    }
+
+    fn test_context() -> RuntimeContext {
+        test_context_for(0, 1)
+    }
+
+    fn test_context_for(subtask_index: u16, subtask_parallelism: u16) -> RuntimeContext {
+        RuntimeContext {
+            task_name: format!("inline-{subtask_index}"),
+            operator_name: "inline".to_string(),
+            subtask_index,
+            subtask_parallelism,
+        }
     }
 }

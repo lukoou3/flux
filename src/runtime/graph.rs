@@ -123,7 +123,7 @@ impl ProviderNode {
 #[derive(Debug)]
 pub struct GraphNode {
     pub id: NodeId,
-    pub parallelism: usize,
+    pub parallelism: u16,
     pub key_by: Vec<String>,
     pub provider: ProviderNode,
 }

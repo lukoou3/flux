@@ -2,6 +2,7 @@
 
 use crate::core::RowView;
 use crate::error::Result;
+use crate::runtime::RuntimeContext;
 
 pub mod filter;
 pub(crate) mod operator;
@@ -17,7 +18,7 @@ pub use router::*;
 pub use union::*;
 
 pub trait Transform {
-    fn open(&mut self) -> Result<()> {
+    fn open(&mut self, _context: &RuntimeContext) -> Result<()> {
         Ok(())
     }
 

@@ -81,7 +81,7 @@ pub struct RouterTransformProvider {
     pub name: String,
     pub inputs: Vec<String>,
     pub key_by: Vec<String>,
-    pub parallelism: Option<usize>,
+    pub parallelism: Option<u16>,
     pub exclusive: bool,
     pub routes: Vec<RouteConfig>,
     pub output_schemas: BTreeMap<String, Schema>,

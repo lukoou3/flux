@@ -43,7 +43,7 @@ pub struct ApplicationConfig {
     #[serde(default = "default_application_name")]
     pub name: String,
     #[serde(default = "default_application_parallelism")]
-    pub parallelism: usize,
+    pub parallelism: u16,
     #[serde(default = "default_channel_capacity")]
     pub channel_capacity: usize,
 }
@@ -227,7 +227,7 @@ fn default_application_name() -> String {
     "flux".to_string()
 }
 
-fn default_application_parallelism() -> usize {
+fn default_application_parallelism() -> u16 {
     1
 }
 

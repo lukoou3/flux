@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use crate::connector::{Source, SourcePollResult};
 use crate::error::{Error, Result};
 use crate::format::Decoder;
+use crate::runtime::RuntimeContext;
 
 pub struct FileSource {
     path: PathBuf,
@@ -25,7 +26,7 @@ impl FileSource {
 }
 
 impl Source for FileSource {
-    fn open(&mut self) -> Result<()> {
+    fn open(&mut self, _context: &RuntimeContext) -> Result<()> {
         let file = File::open(&self.path)
             .map_err(|err| Error::message(format!("failed to open source file '{}': {err}", self.path.display())))?;
         self.reader = Some(BufReader::new(file));

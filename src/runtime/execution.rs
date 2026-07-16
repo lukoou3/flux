@@ -27,17 +27,19 @@ pub struct ExecutionGraph {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) struct TaskId {
     pub chain_id: ChainId,
-    pub subtask_index: usize,
+    pub subtask_index: u16,
 }
 
 impl TaskId {
-    fn new(chain_id: ChainId, subtask_index: usize) -> Self {
+    fn new(chain_id: ChainId, subtask_index: u16) -> Self {
         Self { chain_id, subtask_index }
     }
 }
 
 pub(crate) struct ExecutionTask {
     pub name: String,
+    pub subtask_index: u16,
+    pub subtask_parallelism: u16,
     pub operator_specs: Vec<RuntimeOperatorSpec>,
     pub inputs: Vec<RuntimeInput>,
     pub exchanges: ExchangeSet,
@@ -56,7 +58,7 @@ impl ExecutionGraph {
 
     pub fn from_chain_graph(graph: &Graph, chain_graph: &ChainGraph) -> Result<Self> {
         let mut channels = RuntimeChannels::new(chain_graph, graph.application.channel_capacity)?;
-        let task_count = chain_graph.chains.iter().map(|chain| chain.parallelism).sum();
+        let task_count = chain_graph.chains.iter().map(|chain| usize::from(chain.parallelism)).sum();
         let mut tasks = Vec::with_capacity(task_count);
 
         for chain in &chain_graph.chains {
@@ -66,6 +68,8 @@ impl ExecutionGraph {
                 let id = TaskId::new(chain.id, subtask_index);
                 tasks.push(ExecutionTask {
                     name: task_name(chain, subtask_index),
+                    subtask_index,
+                    subtask_parallelism: chain.parallelism,
                     operator_specs: build_chain_operator_specs(graph, chain)?,
                     inputs: take_task_inputs(&mut channels, id, requires_inputs)?,
                     exchanges: take_task_exchanges(&mut channels, id, requires_exchanges)?,
@@ -81,7 +85,7 @@ impl ExecutionGraph {
     }
 }
 
-fn task_name(chain: &Chain, subtask_index: usize) -> String {
+fn task_name(chain: &Chain, subtask_index: u16) -> String {
     let prefix = chain.nodes.iter().map(|node| node.as_str()).collect::<Vec<_>>().join("-");
     format!("{prefix}-{subtask_index}")
 }
@@ -145,6 +149,16 @@ pub(crate) fn create_runtime_operators(specs: Vec<RuntimeOperatorSpec>) -> Resul
             RuntimeOperatorSpec::Sink(provider) => provider.create_sink().map(RuntimeOperator::Sink),
         })
         .collect()
+}
+
+impl RuntimeOperatorSpec {
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            RuntimeOperatorSpec::Source(provider) => provider.name(),
+            RuntimeOperatorSpec::Transform(provider) => provider.name(),
+            RuntimeOperatorSpec::Sink(provider) => provider.name(),
+        }
+    }
 }
 
 struct RuntimeChannels {
@@ -292,7 +306,7 @@ impl RuntimeChannels {
     }
 }
 
-fn target_subtasks(from_index: usize, to_parallelism: usize, exchange: &crate::runtime::EdgeExchange) -> Result<Vec<usize>> {
+fn target_subtasks(from_index: u16, to_parallelism: u16, exchange: &crate::runtime::EdgeExchange) -> Result<Vec<u16>> {
     if to_parallelism == 0 {
         return Err(Error::message("target chain parallelism must be greater than 0"));
     }

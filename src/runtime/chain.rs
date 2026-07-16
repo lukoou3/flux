@@ -28,7 +28,7 @@ pub enum EdgeExchange {
 #[derive(Clone, Debug)]
 pub struct Chain {
     pub id: ChainId,
-    pub parallelism: usize,
+    pub parallelism: u16,
     pub nodes: Vec<NodeId>,
 }
 

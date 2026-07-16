@@ -40,7 +40,7 @@ pub struct QueryTransformProvider {
     pub name: String,
     pub inputs: Vec<String>,
     pub key_by: Vec<String>,
-    pub parallelism: Option<usize>,
+    pub parallelism: Option<u16>,
     pub sql: String,
     pub output_schema: Schema,
     pub plan: QueryPlan,

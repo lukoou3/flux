@@ -1,6 +1,6 @@
 use crate::connector::SourcePollResult;
 use crate::error::{Error, Result};
-use crate::runtime::{Graph, NodeKind};
+use crate::runtime::{Graph, NodeKind, RuntimeContext};
 use crate::transform::Collector;
 
 const SIMPLE_IDLE_SLEEP: std::time::Duration = std::time::Duration::from_millis(10);
@@ -44,8 +44,10 @@ pub fn run_simple(graph: &Graph) -> Result<()> {
                 .as_source()
                 .ok_or_else(|| Error::message("upstream node is not a source"))?
                 .create_source()?;
-            source.open()?;
-            sink.open()?;
+            let source_context = simple_context(&source_node_name(upstream), upstream.parallelism);
+            let sink_context = simple_context(sink_provider.name(), sink_node.parallelism);
+            source.open(&source_context)?;
+            sink.open(&sink_context)?;
             loop {
                 match source.poll_next()? {
                     SourcePollResult::Data(row) => {
@@ -84,9 +86,19 @@ pub fn run_simple(graph: &Graph) -> Result<()> {
                 .ok_or_else(|| Error::message(format!("node '{}' is not a transform", upstream.id)))?
                 .create_transform()?;
 
-            source.open()?;
-            transform.open()?;
-            sink.open()?;
+            let source_context = simple_context(&source_node.id.to_string(), source_node.parallelism);
+            let transform_context = simple_context(
+                upstream
+                    .provider
+                    .as_transform()
+                    .map(|provider| provider.name())
+                    .unwrap_or(upstream.id.as_str()),
+                upstream.parallelism,
+            );
+            let sink_context = simple_context(sink_provider.name(), sink_node.parallelism);
+            source.open(&source_context)?;
+            transform.open(&transform_context)?;
+            sink.open(&sink_context)?;
             loop {
                 match source.poll_next()? {
                     SourcePollResult::Data(row) => {
@@ -115,6 +127,19 @@ pub fn run_simple(graph: &Graph) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn simple_context(operator_name: &str, subtask_parallelism: u16) -> RuntimeContext {
+    RuntimeContext {
+        task_name: format!("{operator_name}-0"),
+        operator_name: operator_name.to_string(),
+        subtask_index: 0,
+        subtask_parallelism,
+    }
+}
+
+fn source_node_name(node: &crate::runtime::GraphNode) -> String {
+    node.id.to_string()
 }
 
 #[derive(Default)]

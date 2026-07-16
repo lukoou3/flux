@@ -1,5 +1,6 @@
 use crate::core::RowRef;
 use crate::error::Result;
+use crate::runtime::RuntimeContext;
 
 pub enum SourcePollResult {
     Data(RowRef),
@@ -8,7 +9,7 @@ pub enum SourcePollResult {
 }
 
 pub trait Source: Send {
-    fn open(&mut self) -> Result<()> {
+    fn open(&mut self, _context: &RuntimeContext) -> Result<()> {
         Ok(())
     }
 

@@ -13,7 +13,7 @@ pub struct TransformOuter {
     #[serde(default)]
     pub key_by: Vec<String>,
     #[serde(default)]
-    pub parallelism: Option<usize>,
+    pub parallelism: Option<u16>,
     #[serde(flatten)]
     pub inner: BoxedTransformConfig,
 }
