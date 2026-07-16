@@ -5,18 +5,19 @@ use crate::core::Schema;
 use crate::core::analysis::Analyzer;
 use crate::core::expr::Expr;
 use crate::core::logical_plan::{Expression, Filter, LogicalPlan, RelationPlaceholder};
+use crate::core::optimizer::Optimizer;
 use crate::error::{Error, Result};
 use crate::sql;
 
 pub fn sql_plan(sql_text: &str, schema: &Schema) -> Result<LogicalPlan> {
     let plan = sql::parse_query(sql_text)?;
-    Analyzer::new(temp_views(schema)).analyze(plan)
+    analyze_and_optimize(plan, temp_views(schema))
 }
 
 pub fn parse_filter(condition: &str, schema: &Schema) -> Result<Filter> {
     let condition = sql::parse_expr(condition)?;
     let plan = LogicalPlan::Filter(Filter::new(condition, Arc::new(relation(schema))));
-    match Analyzer::new(HashMap::new()).analyze(plan)? {
+    match analyze_and_optimize(plan, HashMap::new())? {
         LogicalPlan::Filter(filter) => Ok(filter),
         plan => Err(Error::message(format!("expected filter plan, got {plan:?}"))),
     }
@@ -29,10 +30,15 @@ pub fn parse_expr(sql_text: &str, schema: &Schema) -> Result<Expression> {
         expr => Expr::UnresolvedAlias(Box::new(expr)),
     };
     let plan = LogicalPlan::Expression(Expression::new(expr, Arc::new(relation(schema))));
-    match Analyzer::new(HashMap::new()).analyze(plan)? {
+    match analyze_and_optimize(plan, HashMap::new())? {
         LogicalPlan::Expression(expression) => Ok(expression),
         plan => Err(Error::message(format!("expected expression plan, got {plan:?}"))),
     }
+}
+
+fn analyze_and_optimize(plan: LogicalPlan, temp_views: HashMap<String, RelationPlaceholder>) -> Result<LogicalPlan> {
+    let plan = Analyzer::new(temp_views).analyze(plan)?;
+    Optimizer::new().optimize(plan)
 }
 
 fn temp_views(schema: &Schema) -> HashMap<String, RelationPlaceholder> {
