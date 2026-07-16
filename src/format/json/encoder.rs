@@ -6,6 +6,8 @@ use crate::format::Encoder;
 
 pub struct JsonEncoder {
     schema: Schema,
+    pretty: bool,
+    write_null: bool,
     buffer: Vec<u8>,
 }
 
@@ -13,8 +15,20 @@ impl JsonEncoder {
     pub fn new(schema: Schema) -> Self {
         Self {
             schema,
+            pretty: false,
+            write_null: false,
             buffer: Vec::new(),
         }
+    }
+
+    pub fn pretty(mut self, pretty: bool) -> Self {
+        self.pretty = pretty;
+        self
+    }
+
+    pub fn write_null(mut self, write_null: bool) -> Self {
+        self.write_null = write_null;
+        self
     }
 
     fn encode_value(&self, index: usize, value: &Value) -> Result<JsonValue> {
@@ -91,11 +105,18 @@ impl Encoder for JsonEncoder {
 
         let mut object = serde_json::Map::with_capacity(self.schema.len());
         for (index, field) in self.schema.fields().iter().enumerate() {
+            if row.is_null(index) && !self.write_null {
+                continue;
+            }
             object.insert(field.name.clone(), self.encode_value(index, row.get(index))?);
         }
 
         self.buffer.clear();
-        serde_json::to_writer(&mut self.buffer, &JsonValue::Object(object))?;
+        if self.pretty {
+            serde_json::to_writer_pretty(&mut self.buffer, &JsonValue::Object(object))?;
+        } else {
+            serde_json::to_writer(&mut self.buffer, &JsonValue::Object(object))?;
+        }
         Ok(self.buffer.as_slice())
     }
 }
@@ -114,6 +135,20 @@ mod tests {
         let row = GenericRow::new(vec![Value::int(1), Value::string("Alice"), Value::boolean(true)]);
         let bytes = encoder.encode(&row).unwrap();
         assert_eq!(bytes, br#"{"active":true,"id":1,"name":"Alice"}"#);
+    }
+
+    #[test]
+    fn encode_omits_null_by_default_and_can_write_null() {
+        let schema = parse_schema("id int, name string").unwrap();
+        let row = GenericRow::new(vec![Value::int(1), Value::Null]);
+
+        let mut encoder = JsonEncoder::new(schema.clone());
+        let bytes = encoder.encode(&row).unwrap();
+        assert_eq!(bytes, br#"{"id":1}"#);
+
+        let mut encoder = JsonEncoder::new(schema).write_null(true);
+        let bytes = encoder.encode(&row).unwrap();
+        assert_eq!(bytes, br#"{"id":1,"name":null}"#);
     }
 
     #[test]

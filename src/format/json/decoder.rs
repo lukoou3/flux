@@ -1,4 +1,9 @@
+use std::collections::HashMap;
+use std::fmt::Formatter;
+
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
+use serde::Deserializer as SerdeDeserializer;
+use serde::de::MapAccess;
 use serde_json::Value as JsonValue;
 
 use crate::core::{DataType, Field, GenericRow, RowRef, Schema, Value};
@@ -6,31 +11,66 @@ use crate::error::{Error, Result};
 use crate::format::Decoder;
 
 pub struct JsonDecoder {
-    schema: Schema,
+    row_visitor: RowVisitor,
 }
 
 impl JsonDecoder {
     pub fn new(schema: Schema) -> Self {
-        Self { schema }
+        Self {
+            row_visitor: RowVisitor::new(schema.fields().to_vec()),
+        }
     }
 }
 
 impl Decoder for JsonDecoder {
     fn decode(&mut self, bytes: &[u8]) -> Result<RowRef> {
-        let value = serde_json::from_slice::<JsonValue>(bytes)?;
-        let object = value
-            .as_object()
-            .ok_or_else(|| Error::message("json decoder expects one object per row"))?;
+        self.row_visitor.row.fill_null();
+        let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+        deserializer
+            .deserialize_map(&mut self.row_visitor)
+            .map_err(|err| Error::message(err.to_string()))?;
+        Ok(self.row_visitor.row.clone().into_row_ref())
+    }
+}
 
-        let mut values = Vec::with_capacity(self.schema.len());
-        for field in self.schema.fields() {
-            let value = object.get(&field.name).unwrap_or(&JsonValue::Null);
-            values.push(
-                decode_typed_value(&field.data_type, value)
-                    .map_err(|err| Error::message(format!("failed to decode json field '{}': {err}", field.name)))?,
-            );
+#[derive(Debug, Clone)]
+struct RowVisitor {
+    field_types: HashMap<String, (usize, DataType)>,
+    row: GenericRow,
+}
+
+impl RowVisitor {
+    fn new(fields: Vec<Field>) -> Self {
+        let mut field_types = HashMap::new();
+        for (index, field) in fields.iter().enumerate() {
+            field_types.insert(field.name.clone(), (index, field.data_type.clone()));
         }
-        Ok(GenericRow::new(values).into_row_ref())
+        let row = GenericRow::new_with_size(fields.len());
+        Self { field_types, row }
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for &mut RowVisitor {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a json object")
+    }
+
+    fn visit_map<A>(self, mut visitor: A) -> std::result::Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        while let Some(key) = visitor.next_key::<String>()? {
+            if let Some((index, data_type)) = self.field_types.get(&key) {
+                let value = visitor.next_value::<JsonValue>()?;
+                let value = decode_typed_value(data_type, &value).map_err(serde::de::Error::custom)?;
+                self.row.update(*index, value);
+            } else {
+                visitor.next_value::<JsonValue>()?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -41,20 +81,12 @@ fn decode_typed_value(data_type: &DataType, value: &JsonValue) -> Result<Value> 
 
     match data_type {
         DataType::Null => Err(Error::message(format!("expected null, got {value}"))),
-        DataType::Int => json_i64(value)
-            .and_then(|value| i32::try_from(value).map_err(|err| Error::message(format!("int value out of range: {err}"))))
-            .map(Value::Int),
-        DataType::Long => json_i64(value).map(Value::Long),
-        DataType::Float => json_f64(value).map(|value| Value::Float(value as f32)),
-        DataType::Double => json_f64(value).map(Value::Double),
-        DataType::Boolean => value
-            .as_bool()
-            .map(Value::Boolean)
-            .ok_or_else(|| Error::message(format!("expected boolean, got {value}"))),
-        DataType::String => value
-            .as_str()
-            .map(Value::string)
-            .ok_or_else(|| Error::message(format!("expected string, got {value}"))),
+        DataType::Int => json_to_int(value),
+        DataType::Long => json_to_long(value),
+        DataType::Float => json_to_float(value),
+        DataType::Double => json_to_double(value),
+        DataType::Boolean => json_to_boolean(value),
+        DataType::String => json_to_string(value),
         DataType::Date => decode_date(value).map(Value::Int),
         DataType::Timestamp => decode_timestamp(value).map(Value::Long),
         DataType::Binary => decode_binary(value).map(Value::binary),
@@ -69,16 +101,107 @@ fn decode_typed_value(data_type: &DataType, value: &JsonValue) -> Result<Value> 
     }
 }
 
+fn json_to_int(value: &JsonValue) -> Result<Value> {
+    match value {
+        JsonValue::Bool(value) => Ok(Value::Int(if *value { 1 } else { 0 })),
+        JsonValue::Number(value) => {
+            if let Some(value) = value.as_i64() {
+                i32::try_from(value)
+                    .map(Value::Int)
+                    .map_err(|err| Error::message(format!("int value out of range: {err}")))
+            } else if let Some(value) = value.as_f64() {
+                Ok(Value::Int(value as i32))
+            } else {
+                Ok(Value::Null)
+            }
+        }
+        JsonValue::String(value) => value.parse::<i32>().map(Value::Int).or(Ok(Value::Null)),
+        _ => Err(Error::message(format!("cannot convert json {value} to int"))),
+    }
+}
+
+fn json_to_long(value: &JsonValue) -> Result<Value> {
+    match value {
+        JsonValue::Bool(value) => Ok(Value::Long(if *value { 1 } else { 0 })),
+        JsonValue::Number(value) => {
+            if let Some(value) = value.as_i64() {
+                Ok(Value::Long(value))
+            } else if let Some(value) = value.as_f64() {
+                Ok(Value::Long(value as i64))
+            } else {
+                Ok(Value::Null)
+            }
+        }
+        JsonValue::String(value) => value.parse::<i64>().map(Value::Long).or(Ok(Value::Null)),
+        _ => Err(Error::message(format!("cannot convert json {value} to long"))),
+    }
+}
+
+fn json_to_float(value: &JsonValue) -> Result<Value> {
+    match value {
+        JsonValue::Bool(value) => Ok(Value::Float(if *value { 1.0 } else { 0.0 })),
+        JsonValue::Number(value) => {
+            if let Some(value) = value.as_i64() {
+                Ok(Value::Float(value as f32))
+            } else if let Some(value) = value.as_f64() {
+                Ok(Value::Float(value as f32))
+            } else {
+                Ok(Value::Null)
+            }
+        }
+        JsonValue::String(value) => value.parse::<f32>().map(Value::Float).or(Ok(Value::Null)),
+        _ => Err(Error::message(format!("cannot convert json {value} to float"))),
+    }
+}
+
+fn json_to_double(value: &JsonValue) -> Result<Value> {
+    match value {
+        JsonValue::Bool(value) => Ok(Value::Double(if *value { 1.0 } else { 0.0 })),
+        JsonValue::Number(value) => {
+            if let Some(value) = value.as_i64() {
+                Ok(Value::Double(value as f64))
+            } else if let Some(value) = value.as_f64() {
+                Ok(Value::Double(value))
+            } else {
+                Ok(Value::Null)
+            }
+        }
+        JsonValue::String(value) => value.parse::<f64>().map(Value::Double).or(Ok(Value::Null)),
+        _ => Err(Error::message(format!("cannot convert json {value} to double"))),
+    }
+}
+
+fn json_to_boolean(value: &JsonValue) -> Result<Value> {
+    match value {
+        JsonValue::Bool(value) => Ok(Value::Boolean(*value)),
+        JsonValue::Number(value) => {
+            if let Some(value) = value.as_i64() {
+                Ok(Value::Boolean(value != 0))
+            } else if let Some(value) = value.as_f64() {
+                Ok(Value::Boolean(value != 0.0))
+            } else {
+                Ok(Value::Null)
+            }
+        }
+        JsonValue::String(value) => value.parse::<bool>().map(Value::Boolean).or(Ok(Value::Null)),
+        _ => Err(Error::message(format!("cannot convert json {value} to boolean"))),
+    }
+}
+
+fn json_to_string(value: &JsonValue) -> Result<Value> {
+    match value {
+        JsonValue::String(value) => Ok(Value::string(value.as_str())),
+        JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) | JsonValue::Object(_) => {
+            Ok(Value::string(value.to_string()))
+        }
+        JsonValue::Null => Ok(Value::Null),
+    }
+}
+
 fn json_i64(value: &JsonValue) -> Result<i64> {
     value
         .as_i64()
         .ok_or_else(|| Error::message(format!("expected integer number, got {value}")))
-}
-
-fn json_f64(value: &JsonValue) -> Result<f64> {
-    value
-        .as_f64()
-        .ok_or_else(|| Error::message(format!("expected number, got {value}")))
 }
 
 fn decode_date(value: &JsonValue) -> Result<i32> {
@@ -178,5 +301,22 @@ mod tests {
         let profile = row.get_struct(1).unwrap();
         assert_eq!(profile.get_int(0).unwrap(), 20);
         assert_eq!(profile.get_string(1).unwrap(), "Alice");
+    }
+
+    #[test]
+    fn decode_uses_retl_style_type_coercion() {
+        let schema = parse_schema("i int, l long, f float, d double, b boolean, s string, bad_int int").unwrap();
+        let mut decoder = JsonDecoder::new(schema);
+        let row = decoder
+            .decode(br#"{"i":true,"l":1.9,"f":"2.5","d":false,"b":2,"s":[1,2],"bad_int":"x"}"#)
+            .unwrap();
+
+        assert_eq!(row.get_int(0).unwrap(), 1);
+        assert_eq!(row.get_long(1).unwrap(), 1);
+        assert_eq!(row.get_float(2).unwrap(), 2.5);
+        assert_eq!(row.get_double(3).unwrap(), 0.0);
+        assert!(row.get_boolean(4).unwrap());
+        assert_eq!(row.get_string(5).unwrap(), "[1,2]");
+        assert!(row.is_null(6));
     }
 }

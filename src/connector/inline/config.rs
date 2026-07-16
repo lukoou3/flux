@@ -2,7 +2,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{FormatConfig, SourceConfig, SourceProvider};
+use crate::config::{BoxedDecoderConfig, SourceConfig, SourceProvider};
 use crate::connector::Source;
 use crate::connector::inline::InlineSource;
 use crate::core::Schema;
@@ -13,7 +13,7 @@ pub struct InlineSourceConfig {
     pub data: InlineData,
     #[serde(default)]
     pub data_type: InlineDataType,
-    pub format: FormatConfig,
+    pub format: BoxedDecoderConfig,
     #[serde(default = "default_rows_per_second")]
     pub rows_per_second: i32,
     #[serde(default = "default_number_of_rows")]
@@ -74,7 +74,7 @@ impl SourceProvider for InlineSourceProvider {
 
     fn create_source(&self) -> Result<Box<dyn Source>> {
         Ok(Box::new(InlineSource::new(
-            self.config.format.create_decoder(self.schema.clone())?,
+            self.config.format.build(self.schema.clone())?,
             self.parse_data()?,
             self.config.rows_per_second,
             self.config.number_of_rows,
@@ -162,9 +162,9 @@ fn default_number_of_rows() -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use crate::config::FormatKind;
     use crate::connector::SourcePollResult;
     use crate::core::{Value, parse_schema};
+    use crate::format::csv::CsvDecoderConfig;
     use crate::runtime::RuntimeContext;
 
     use super::*;
@@ -178,7 +178,7 @@ mod tests {
                 serde_yaml::Value::String("2,Bob".to_string()),
             ]),
             data_type: InlineDataType::String,
-            format: FormatConfig { kind: FormatKind::Csv },
+            format: Box::new(CsvDecoderConfig),
             rows_per_second: -1,
             number_of_rows: 2,
             millis_per_row: 0,
@@ -207,7 +207,7 @@ mod tests {
         let config = InlineSourceConfig {
             data: InlineData::One("MyxDYXJvbA==".to_string()),
             data_type: InlineDataType::Base64,
-            format: FormatConfig { kind: FormatKind::Csv },
+            format: Box::new(CsvDecoderConfig),
             rows_per_second: -1,
             number_of_rows: 1,
             millis_per_row: 0,
@@ -233,7 +233,7 @@ mod tests {
                 serde_yaml::Value::String("2".to_string()),
             ]),
             data_type: InlineDataType::String,
-            format: FormatConfig { kind: FormatKind::Csv },
+            format: Box::new(CsvDecoderConfig),
             rows_per_second: -1,
             number_of_rows: 5,
             millis_per_row: 0,

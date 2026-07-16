@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{FormatConfig, LookupConfig, LookupProvider};
+use crate::config::{BoxedDecoderConfig, LookupConfig, LookupProvider};
 use crate::connector::LookupFunction;
 use crate::core::{Row, RowRef, Schema, Value};
 use crate::error::{Error, Result};
@@ -13,7 +13,7 @@ use crate::error::{Error, Result};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileLookupConfig {
     pub path: String,
-    pub format: FormatConfig,
+    pub format: BoxedDecoderConfig,
 }
 
 #[typetag::serde(name = "file")]
@@ -39,7 +39,7 @@ impl LookupConfig for FileLookupConfig {
 pub struct FileLookupProvider {
     pub name: String,
     pub schema: Schema,
-    pub format: FormatConfig,
+    pub format: BoxedDecoderConfig,
     pub path: String,
 }
 
@@ -66,14 +66,14 @@ impl LookupProvider for FileLookupProvider {
 #[derive(Debug)]
 pub struct FileLookupFunction {
     path: PathBuf,
-    format: FormatConfig,
+    format: BoxedDecoderConfig,
     schema: Schema,
     keys: Vec<usize>,
     index: HashMap<LookupKey, Vec<RowRef>>,
 }
 
 impl FileLookupFunction {
-    pub fn new(path: PathBuf, format: FormatConfig, schema: Schema, keys: Vec<usize>) -> Self {
+    pub fn new(path: PathBuf, format: BoxedDecoderConfig, schema: Schema, keys: Vec<usize>) -> Self {
         Self {
             path,
             format,
@@ -90,7 +90,7 @@ impl LookupFunction for FileLookupFunction {
         let file = File::open(&self.path)
             .map_err(|err| Error::message(format!("failed to open lookup file '{}': {err}", self.path.display())))?;
         let reader = BufReader::new(file);
-        let mut decoder = self.format.create_decoder(self.schema.clone())?;
+        let mut decoder = self.format.build(self.schema.clone())?;
 
         for (line_index, line) in reader.split(b'\n').enumerate() {
             let mut line = line?;
@@ -159,8 +159,9 @@ fn validate_lookup_keys(name: &str, schema: &Schema, keys: &[usize]) -> Result<(
 mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use crate::config::{FormatConfig, FormatKind};
     use crate::core::{GenericRow, parse_schema};
+    use crate::format::csv::CsvDecoderConfig;
+    use crate::format::json::JsonDecoderConfig;
 
     use super::*;
 
@@ -171,7 +172,7 @@ mod tests {
         let provider = FileLookupProvider {
             name: "category_lookup".to_string(),
             schema,
-            format: FormatConfig { kind: FormatKind::Csv },
+            format: Box::new(CsvDecoderConfig),
             path: path.to_string_lossy().to_string(),
         };
 
@@ -195,7 +196,7 @@ mod tests {
         let provider = FileLookupProvider {
             name: "category_lookup".to_string(),
             schema,
-            format: FormatConfig { kind: FormatKind::Json },
+            format: Box::new(JsonDecoderConfig),
             path: path.to_string_lossy().to_string(),
         };
 

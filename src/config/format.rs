@@ -1,36 +1,24 @@
-use serde::{Deserialize, Serialize};
+use std::fmt::Debug;
+
+use dyn_clone::DynClone;
 
 use crate::core::Schema;
-use crate::error::{Error, Result};
-use crate::format::csv::CsvDecoder;
-use crate::format::json::{JsonDecoder, JsonEncoder};
+use crate::error::Result;
 use crate::format::{Decoder, Encoder};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct FormatConfig {
-    #[serde(rename = "type")]
-    pub kind: FormatKind,
+pub type BoxedDecoderConfig = Box<dyn DecoderConfig>;
+pub type BoxedEncoderConfig = Box<dyn EncoderConfig>;
+
+#[typetag::serde(tag = "type")]
+pub trait DecoderConfig: DynClone + Debug + Send + Sync {
+    fn build(&self, schema: Schema) -> Result<Box<dyn Decoder>>;
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FormatKind {
-    Csv,
-    Json,
+dyn_clone::clone_trait_object!(DecoderConfig);
+
+#[typetag::serde(tag = "type")]
+pub trait EncoderConfig: DynClone + Debug + Send + Sync {
+    fn build(&self, schema: Schema) -> Result<Box<dyn Encoder>>;
 }
 
-impl FormatConfig {
-    pub fn create_decoder(&self, schema: Schema) -> Result<Box<dyn Decoder>> {
-        match self.kind {
-            FormatKind::Csv => Ok(Box::new(CsvDecoder::new(schema))),
-            FormatKind::Json => Ok(Box::new(JsonDecoder::new(schema))),
-        }
-    }
-
-    pub fn create_encoder(&self, schema: Schema) -> Result<Box<dyn Encoder>> {
-        match self.kind {
-            FormatKind::Csv => Err(Error::message("csv encoder is not implemented yet")),
-            FormatKind::Json => Ok(Box::new(JsonEncoder::new(schema))),
-        }
-    }
-}
+dyn_clone::clone_trait_object!(EncoderConfig);
