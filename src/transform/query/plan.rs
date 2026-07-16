@@ -203,6 +203,27 @@ mod tests {
     }
 
     #[test]
+    fn expression_root_runs_coalesce_and_nvl() {
+        let schema = parse_schema("id int, fallback long, name string").unwrap();
+        let plan = QueryPlan::compile(
+            "select coalesce(id, fallback, 2L) as first_id, nvl(name, 'unknown') as label from tbl",
+            &schema,
+        )
+        .unwrap();
+        assert_eq!(plan.output_schema().to_string(), "first_id long, label string");
+
+        let mut transform = plan.create_transform().unwrap();
+        let input = GenericRow::new(vec![Value::Null, Value::long(9), Value::Null]);
+        let mut collector = TestCollector::default();
+
+        transform.process(RowView::borrowed(&input), &mut collector).unwrap();
+
+        let output = collector.row.unwrap();
+        assert_eq!(output.get_long(0).unwrap(), 9);
+        assert_eq!(output.get_string(1).unwrap(), "unknown");
+    }
+
+    #[test]
     fn expression_root_runs_simple_case_and_conditional_coercion() {
         let schema = parse_schema("id int, active boolean").unwrap();
         let plan = QueryPlan::compile(

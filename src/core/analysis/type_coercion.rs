@@ -1,6 +1,6 @@
 use crate::core::DataType;
 use crate::core::analysis::AnalyzerRule;
-use crate::core::expr::{BinaryOperator, CaseWhen, ExpectedInputType, Expr, Greatest, If, In, Least, Like, Operator};
+use crate::core::expr::{BinaryOperator, CaseWhen, Coalesce, ExpectedInputType, Expr, Greatest, If, In, Least, Like, Operator};
 use crate::core::logical_plan::LogicalPlan;
 use crate::core::tree_node::Transformed;
 use crate::error::Result;
@@ -218,6 +218,11 @@ impl AnalyzerRule for FunctionArgumentConversion {
         plan.transform_up_expressions(|expr| match expr {
             expr if !expr.children_resolved() => Ok(Transformed::no(expr)),
             Expr::ScalarFunction(function) => {
+                if let Some(coalesce) = function.as_any().downcast_ref::<Coalesce>() {
+                    return coerce_coalesce(coalesce.children.clone())
+                        .map(|transformed| transformed.update_data(|expr| Expr::ScalarFunction(Box::new(Coalesce::new(expr)))));
+                }
+
                 let Some(expected_types) = function.expected_input_types() else {
                     return Ok(Transformed::no(Expr::ScalarFunction(function)));
                 };
@@ -259,6 +264,31 @@ impl AnalyzerRule for FunctionArgumentConversion {
     fn name(&self) -> &str {
         "FunctionArgumentConversion"
     }
+}
+
+fn coerce_coalesce(children: Vec<Expr>) -> Result<Transformed<Vec<Expr>>> {
+    let Some(first_type) = children.first().and_then(Expr::data_type).cloned() else {
+        return Ok(Transformed::no(children));
+    };
+    if children.iter().all(|child| child.data_type() == Some(&first_type)) {
+        return Ok(Transformed::no(children));
+    }
+
+    let Some(types) = children
+        .iter()
+        .map(|child| child.data_type().cloned())
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(Transformed::no(children));
+    };
+    let Some(common_type) = find_wider_common_type(types) else {
+        return Ok(Transformed::no(children));
+    };
+    let children = children
+        .into_iter()
+        .map(|child| cast_if_not_same_type(child, &common_type))
+        .collect();
+    Ok(Transformed::yes(children))
 }
 
 #[derive(Debug)]
