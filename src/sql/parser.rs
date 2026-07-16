@@ -5,7 +5,7 @@ use pest_derive::Parser;
 use std::sync::Arc;
 
 use crate::core::expr::{BitwiseNot, CaseWhen, Expr, Operator, UnaryMinus, UnresolvedExtractValue};
-use crate::core::logical_plan::{Filter, LogicalPlan, Project, SubqueryAlias};
+use crate::core::logical_plan::{Filter, Join, JoinType, LogicalPlan, Project, SubqueryAlias};
 use crate::core::{DataType, Field};
 use crate::error::{Error, Result};
 
@@ -64,6 +64,8 @@ fn parse_ast(mut pair: Pair<Rule>) -> Result<Ast> {
             Rule::single_query | Rule::single_expression => pair = only_child(pair, "single SQL root")?,
             Rule::query_primary => return parse_query_primary(pair),
             Rule::named_expression_seq => return parse_named_expression_seq(pair).map(Ast::Projects),
+            Rule::relation => return parse_relation(pair).map(Ast::Plan),
+            Rule::relation_primary => return parse_relation_primary(pair).map(Ast::Plan),
             Rule::table_name_relation => return parse_table_name_relation(pair).map(Ast::Plan),
             Rule::function_call => return parse_function_call(pair).map(Ast::Expr),
             Rule::constant => return parse_constant(pair).map(Ast::Expr),
@@ -142,12 +144,74 @@ fn parse_query_primary(pair: Pair<Rule>) -> Result<Ast> {
 fn parse_table_name_relation(pair: Pair<Rule>) -> Result<LogicalPlan> {
     let mut pairs = pair.into_inner();
     let name = parse_identifier(next_pair(&mut pairs, "table name")?)?.to_string();
-    let alias = pairs.next().map(parse_identifier).transpose()?.map(ToString::to_string);
+    let alias = pairs.next().map(parse_table_alias).transpose()?;
     let relation = LogicalPlan::UnresolvedRelation(name);
     Ok(match alias {
         Some(alias) => LogicalPlan::SubqueryAlias(SubqueryAlias::new(alias, Arc::new(relation))),
         None => relation,
     })
+}
+
+fn parse_relation(pair: Pair<Rule>) -> Result<LogicalPlan> {
+    let mut pairs = pair.into_inner();
+    let mut left = parse_relation_primary(next_pair(&mut pairs, "relation primary")?)?;
+    for join_pair in pairs {
+        let join = parse_join_relation(join_pair)?;
+        left = LogicalPlan::Join(Join::new(Arc::new(left), Arc::new(join.right), join.join_type, join.condition));
+    }
+    Ok(left)
+}
+
+fn parse_relation_primary(pair: Pair<Rule>) -> Result<LogicalPlan> {
+    match parse_ast(only_child(pair, "relation primary")?)? {
+        Ast::Plan(plan) => Ok(plan),
+        ast => Err(Error::message(format!("expected relation primary plan, got {ast:?}"))),
+    }
+}
+
+struct ParsedJoin {
+    right: LogicalPlan,
+    join_type: JoinType,
+    condition: Option<Expr>,
+}
+
+fn parse_join_relation(pair: Pair<Rule>) -> Result<ParsedJoin> {
+    let mut join_type = JoinType::Inner;
+    let mut right = None;
+    let mut condition = None;
+
+    for item in pair.into_inner() {
+        match item.as_rule() {
+            Rule::join_type => join_type = parse_join_type(item)?,
+            Rule::relation_primary => right = Some(parse_relation_primary(item)?),
+            Rule::join_criteria => {
+                condition = Some(parse_expression(only_child(item, "join criteria")?)?);
+            }
+            _ => {}
+        }
+    }
+
+    let right = right.ok_or_else(|| Error::message("join relation is missing right relation"))?;
+    Ok(ParsedJoin {
+        right,
+        join_type,
+        condition,
+    })
+}
+
+fn parse_join_type(pair: Pair<Rule>) -> Result<JoinType> {
+    let text = pair.as_str().to_ascii_lowercase();
+    if text.starts_with("left") {
+        Ok(JoinType::LeftOuter)
+    } else if text.starts_with("inner") {
+        Ok(JoinType::Inner)
+    } else {
+        Err(Error::message(format!("unsupported join type '{}'", pair.as_str())))
+    }
+}
+
+fn parse_table_alias(pair: Pair<Rule>) -> Result<String> {
+    parse_identifier(only_child(pair, "table alias")?).map(ToString::to_string)
 }
 
 fn parse_named_expression_seq(pair: Pair<Rule>) -> Result<Vec<Expr>> {
@@ -629,6 +693,38 @@ mod tests {
         };
         assert_eq!(project.project_list.len(), 2);
         assert!(matches!(project.child.as_ref(), LogicalPlan::Filter(_)));
+    }
+
+    #[test]
+    fn parse_left_join_relation() {
+        let plan =
+            parse_query("select a.id, b.name from tbl a left join json_file_lookup b on a.cate_id = b.cate_id where a.id > 0")
+                .unwrap();
+        let LogicalPlan::Project(project) = plan else {
+            panic!("expected project");
+        };
+        let LogicalPlan::Filter(filter) = project.child.as_ref() else {
+            panic!("expected filter");
+        };
+        let LogicalPlan::Join(join) = filter.child.as_ref() else {
+            panic!("expected join");
+        };
+        assert_eq!(join.join_type, JoinType::LeftOuter);
+        assert!(join.condition.is_some());
+        assert!(matches!(join.left.as_ref(), LogicalPlan::SubqueryAlias(_)));
+        assert!(matches!(join.right.as_ref(), LogicalPlan::SubqueryAlias(_)));
+    }
+
+    #[test]
+    fn parse_inner_join_relation() {
+        let plan = parse_query("select a.id from tbl a join other b on a.id = b.id").unwrap();
+        let LogicalPlan::Project(project) = plan else {
+            panic!("expected project");
+        };
+        let LogicalPlan::Join(join) = project.child.as_ref() else {
+            panic!("expected join");
+        };
+        assert_eq!(join.join_type, JoinType::Inner);
     }
 
     #[test]

@@ -102,6 +102,12 @@ fn build_process_operator_chain_inner(plan: LogicalPlan, mut next: Box<dyn Proce
             LogicalPlan::RelationPlaceholder(_) | LogicalPlan::OneRowRelation => {
                 return Ok(next);
             }
+            LogicalPlan::LookupRelation(_) => {
+                return Err(Error::message("process operator chain received lookup relation without lookup join"));
+            }
+            LogicalPlan::Join(_) => {
+                return Err(Error::message("process operator chain does not support join plan yet"));
+            }
             LogicalPlan::Aggregate(_) => {
                 return Err(Error::message("process operator chain does not support aggregate plan"));
             }
@@ -117,6 +123,10 @@ pub(crate) fn validate_row_plan(plan: &LogicalPlan) -> Result<()> {
         LogicalPlan::Aggregate(Aggregate { .. }) => Err(Error::message(
             "row process operator chain does not support aggregate plan; use aggregate transform instead",
         )),
+        LogicalPlan::Join(_) => Err(Error::message(
+            "row process operator chain does not support join plan yet; lookup join support is not wired in",
+        )),
+        LogicalPlan::LookupRelation(_) => Err(Error::message("row process operator chain does not support bare lookup relation")),
         _ => {
             for child in plan.children() {
                 validate_row_plan(child)?;

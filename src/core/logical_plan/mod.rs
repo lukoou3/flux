@@ -11,8 +11,10 @@ pub enum LogicalPlan {
     UnresolvedRelation(String),
     OneRowRelation,
     RelationPlaceholder(RelationPlaceholder),
+    LookupRelation(LookupRelation),
     Project(Project),
     Filter(Filter),
+    Join(Join),
     SubqueryAlias(SubqueryAlias),
     Expression(Expression),
     Aggregate(Aggregate),
@@ -21,12 +23,16 @@ pub enum LogicalPlan {
 impl LogicalPlan {
     pub fn children(&self) -> Vec<&LogicalPlan> {
         match self {
-            LogicalPlan::UnresolvedRelation(_) | LogicalPlan::OneRowRelation | LogicalPlan::RelationPlaceholder(_) => Vec::new(),
+            LogicalPlan::UnresolvedRelation(_)
+            | LogicalPlan::OneRowRelation
+            | LogicalPlan::RelationPlaceholder(_)
+            | LogicalPlan::LookupRelation(_) => Vec::new(),
             LogicalPlan::Project(Project { child, .. })
             | LogicalPlan::Filter(Filter { child, .. })
             | LogicalPlan::SubqueryAlias(SubqueryAlias { child, .. })
             | LogicalPlan::Expression(Expression { child, .. })
             | LogicalPlan::Aggregate(Aggregate { child, .. }) => vec![child.as_ref()],
+            LogicalPlan::Join(Join { left, right, .. }) => vec![left.as_ref(), right.as_ref()],
         }
     }
 
@@ -35,9 +41,11 @@ impl LogicalPlan {
             LogicalPlan::UnresolvedRelation(_)
             | LogicalPlan::OneRowRelation
             | LogicalPlan::RelationPlaceholder(_)
+            | LogicalPlan::LookupRelation(_)
             | LogicalPlan::SubqueryAlias(_) => Vec::new(),
             LogicalPlan::Project(Project { project_list, .. }) => project_list.iter().collect(),
             LogicalPlan::Filter(Filter { condition, .. }) => vec![condition],
+            LogicalPlan::Join(Join { condition, .. }) => condition.iter().collect(),
             LogicalPlan::Expression(Expression { expr, .. }) => vec![expr],
             LogicalPlan::Aggregate(Aggregate {
                 grouping_exprs,
@@ -62,10 +70,16 @@ impl LogicalPlan {
         match self {
             LogicalPlan::UnresolvedRelation(_) | LogicalPlan::OneRowRelation => Ok(Vec::new()),
             LogicalPlan::RelationPlaceholder(RelationPlaceholder { output, .. }) => Ok(output.clone()),
+            LogicalPlan::LookupRelation(LookupRelation { output, .. }) => Ok(output.clone()),
             LogicalPlan::Project(Project { project_list, .. }) => {
                 project_list.iter().map(project_expr_to_attribute).collect::<Result<Vec<_>>>()
             }
             LogicalPlan::Filter(Filter { child, .. }) => child.output(),
+            LogicalPlan::Join(Join { left, right, .. }) => {
+                let mut output = left.output()?;
+                output.extend(right.output()?);
+                Ok(output)
+            }
             LogicalPlan::SubqueryAlias(alias) => alias.output(),
             LogicalPlan::Expression(Expression { expr, .. }) => Ok(vec![project_expr_to_attribute(expr)?]),
             LogicalPlan::Aggregate(Aggregate { aggregate_exprs, .. }) => aggregate_exprs
@@ -100,6 +114,21 @@ impl RelationPlaceholder {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct LookupRelation {
+    pub name: String,
+    pub output: Vec<AttributeReference>,
+}
+
+impl LookupRelation {
+    pub fn new(name: impl Into<String>, output: Vec<AttributeReference>) -> Self {
+        Self {
+            name: name.into(),
+            output,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct Project {
     pub project_list: Vec<Expr>,
     pub child: Arc<LogicalPlan>,
@@ -121,6 +150,33 @@ impl Filter {
     pub fn new(condition: Expr, child: Arc<LogicalPlan>) -> Self {
         Self { condition, child }
     }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct Join {
+    pub left: Arc<LogicalPlan>,
+    pub right: Arc<LogicalPlan>,
+    pub join_type: JoinType,
+    pub condition: Option<Expr>,
+}
+
+impl Join {
+    pub fn new(left: Arc<LogicalPlan>, right: Arc<LogicalPlan>, join_type: JoinType, condition: Option<Expr>) -> Self {
+        Self {
+            left,
+            right,
+            join_type,
+            condition,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum JoinType {
+    Inner,
+    LeftOuter,
+    RightOuter,
+    FullOuter,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]

@@ -13,8 +13,16 @@ select_clause = { ^"select" ~ named_expression_seq }
 from_clause = { ^"from" ~ relation }
 where_clause = { ^"where" ~ boolean_expression }
 
-relation = { table_name_relation }
-table_name_relation = { identifier ~ (^"as"? ~ !main_keyword ~ identifier)? }
+relation = { relation_primary ~ join_relation* }
+join_relation = {
+    join_type ~ ^"join" ~ relation_primary ~ join_criteria?
+    | ^"join" ~ relation_primary ~ join_criteria?
+}
+join_type = { ^"inner" | ^"left" ~ (^"outer")? }
+join_criteria = { ^"on" ~ boolean_expression }
+relation_primary = { table_name_relation }
+table_name_relation = { identifier ~ table_alias? }
+table_alias = { ^"as"? ~ !main_keyword ~ identifier }
 
 named_expression_seq = { named_expression ~ ("," ~ named_expression)* }
 named_expression = {
@@ -148,7 +156,23 @@ LTE = { "<=" | "!>" }
 GT = { ">" }
 GTE = { ">=" | "!<" }
 
-main_keyword = { ^"from" | ^"where" | ^"group" | ^"order" }
+main_keyword = @{
+    (
+        ^"from"
+        | ^"where"
+        | ^"group"
+        | ^"order"
+        | ^"join"
+        | ^"inner"
+        | ^"left"
+        | ^"outer"
+        | ^"right"
+        | ^"full"
+        | ^"cross"
+        | ^"on"
+    ) ~ !identifier_part
+}
+identifier_part = _{ ASCII_ALPHA | ASCII_DIGIT | "_" }
 
 WHITESPACE = _{ " " | "\t" | "\r" | "\n" }
 COMMENT = _{ SIMPLE_COMMENT | BRACKETED_COMMENT }

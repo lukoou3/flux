@@ -1,5 +1,5 @@
 use crate::core::expr::Expr;
-use crate::core::logical_plan::{Aggregate, Expression, Filter, LogicalPlan, Project, SubqueryAlias};
+use crate::core::logical_plan::{Aggregate, Expression, Filter, Join, LogicalPlan, Project, SubqueryAlias};
 use crate::core::tree_node::{Transformed, TreeNode, TreeNodeContainer, TreeNodeRecursion};
 use crate::error::Result;
 
@@ -15,15 +15,29 @@ impl TreeNode for LogicalPlan {
 
     fn map_children<F: FnMut(Self) -> Result<Transformed<Self>>>(self, f: F) -> Result<Transformed<Self>> {
         Ok(match self {
-            LogicalPlan::UnresolvedRelation(_) | LogicalPlan::OneRowRelation | LogicalPlan::RelationPlaceholder(_) => {
-                Transformed::no(self)
-            }
+            LogicalPlan::UnresolvedRelation(_)
+            | LogicalPlan::OneRowRelation
+            | LogicalPlan::RelationPlaceholder(_)
+            | LogicalPlan::LookupRelation(_) => Transformed::no(self),
             LogicalPlan::Project(Project { project_list, child }) => child
                 .map_elements(f)?
                 .update_data(|child| LogicalPlan::Project(Project { project_list, child })),
             LogicalPlan::Filter(Filter { condition, child }) => child
                 .map_elements(f)?
                 .update_data(|child| LogicalPlan::Filter(Filter { condition, child })),
+            LogicalPlan::Join(Join {
+                left,
+                right,
+                join_type,
+                condition,
+            }) => (left, right).map_elements(f)?.update_data(|(left, right)| {
+                LogicalPlan::Join(Join {
+                    left,
+                    right,
+                    join_type,
+                    condition,
+                })
+            }),
             LogicalPlan::SubqueryAlias(SubqueryAlias { identifier, child }) => child
                 .map_elements(f)?
                 .update_data(|child| LogicalPlan::SubqueryAlias(SubqueryAlias { identifier, child })),
@@ -55,6 +69,7 @@ impl LogicalPlan {
             LogicalPlan::UnresolvedRelation(_)
             | LogicalPlan::OneRowRelation
             | LogicalPlan::RelationPlaceholder(_)
+            | LogicalPlan::LookupRelation(_)
             | LogicalPlan::SubqueryAlias(_) => Transformed::no(self),
             LogicalPlan::Project(Project { project_list, child }) => project_list
                 .map_elements(f)?
@@ -62,6 +77,19 @@ impl LogicalPlan {
             LogicalPlan::Filter(Filter { condition, child }) => {
                 f(condition)?.update_data(|condition| LogicalPlan::Filter(Filter { condition, child }))
             }
+            LogicalPlan::Join(Join {
+                left,
+                right,
+                join_type,
+                condition,
+            }) => condition.map_elements(f)?.update_data(|condition| {
+                LogicalPlan::Join(Join {
+                    left,
+                    right,
+                    join_type,
+                    condition,
+                })
+            }),
             LogicalPlan::Expression(Expression { expr, child }) => {
                 f(expr)?.update_data(|expr| LogicalPlan::Expression(Expression { expr, child }))
             }
