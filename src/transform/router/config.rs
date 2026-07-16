@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{InputSchema, TransformConfig, TransformOuter, TransformProvider, single_input_schema};
+use crate::config::{BuildContext, InputSchema, TransformConfig, TransformProvider, single_input_schema};
 use crate::core::Schema;
 use crate::error::{Error, Result};
 use crate::transform::Transform;
@@ -55,7 +55,7 @@ impl TransformConfig for RouterTransformConfig {
         Some(self.routes.iter().map(|route| route.output.clone()).collect())
     }
 
-    fn build(&self, name: &str, outer: &TransformOuter, input_schemas: Vec<InputSchema>) -> Result<Box<dyn TransformProvider>> {
+    fn build(&self, name: &str, input_schemas: Vec<InputSchema>, context: &BuildContext) -> Result<Box<dyn TransformProvider>> {
         let input_schema = single_input_schema("router transform", name, &input_schemas)?;
         let mut output_schemas = BTreeMap::new();
         let mut routes = Vec::with_capacity(self.routes.len());
@@ -63,7 +63,7 @@ impl TransformConfig for RouterTransformConfig {
             let query = route
                 .sql
                 .as_deref()
-                .map(|sql| QueryPlan::compile(sql, input_schema))
+                .map(|sql| QueryPlan::compile_with_session(sql, input_schema, &context.session))
                 .transpose()?;
             let output_schema = query
                 .as_ref()
@@ -83,9 +83,6 @@ impl TransformConfig for RouterTransformConfig {
         }
         Ok(Box::new(RouterTransformProvider {
             name: name.to_string(),
-            inputs: outer.inputs.clone(),
-            key_by: outer.key_by.clone(),
-            parallelism: outer.parallelism,
             exclusive: self.exclusive,
             routes,
             output_schemas,
@@ -96,9 +93,6 @@ impl TransformConfig for RouterTransformConfig {
 #[derive(Clone, Debug)]
 pub struct RouterTransformProvider {
     pub name: String,
-    pub inputs: Vec<String>,
-    pub key_by: Vec<String>,
-    pub parallelism: Option<u16>,
     pub exclusive: bool,
     pub routes: Vec<RouterRoutePlan>,
     pub output_schemas: BTreeMap<String, Schema>,
@@ -203,20 +197,14 @@ mod tests {
     }
 
     fn build_provider(config: RouterTransformConfig, schema: Schema) -> Box<dyn TransformProvider> {
-        let outer = TransformOuter {
-            inputs: vec!["source".to_string()],
-            key_by: Vec::new(),
-            parallelism: None,
-            inner: Box::new(config.clone()),
-        };
         config
             .build(
                 "route",
-                &outer,
                 vec![InputSchema {
                     input: "source".to_string(),
                     schema,
                 }],
+                &BuildContext::default(),
             )
             .unwrap()
     }

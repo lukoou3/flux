@@ -1,11 +1,13 @@
 use serde::{Deserialize, Serialize};
 
-use crate::config::{FormatConfig, LookupConfig, LookupOuter, LookupProvider};
+use crate::config::{FormatConfig, LookupConfig, LookupProvider};
+use crate::core::Schema;
 use crate::error::{Error, Result};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileLookupConfig {
     pub path: String,
+    pub format: FormatConfig,
 }
 
 #[typetag::serde(name = "file")]
@@ -17,11 +19,11 @@ impl LookupConfig for FileLookupConfig {
         Ok(())
     }
 
-    fn build(&self, name: &str, outer: &LookupOuter) -> Result<Box<dyn LookupProvider>> {
+    fn build(&self, name: &str, schema: Schema) -> Result<Box<dyn LookupProvider>> {
         Ok(Box::new(FileLookupProvider {
             name: name.to_string(),
-            schema: outer.schema.clone(),
-            format: outer.format.clone(),
+            schema,
+            format: self.format.clone(),
             path: self.path.clone(),
         }))
     }
@@ -30,13 +32,17 @@ impl LookupConfig for FileLookupConfig {
 #[derive(Clone, Debug)]
 pub struct FileLookupProvider {
     pub name: String,
-    pub schema: String,
-    pub format: Option<FormatConfig>,
+    pub schema: Schema,
+    pub format: FormatConfig,
     pub path: String,
 }
 
 impl LookupProvider for FileLookupProvider {
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn schema(&self) -> &Schema {
+        &self.schema
     }
 }

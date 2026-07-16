@@ -7,5 +7,6 @@ pub mod print;
 pub mod sink;
 pub mod source;
 
+pub use lookup::LookupFunction;
 pub use sink::Sink;
 pub use source::{Source, SourcePollResult};

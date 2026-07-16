@@ -3,14 +3,13 @@ use std::fmt::Debug;
 use dyn_clone::DynClone;
 use serde::{Deserialize, Serialize};
 
-use crate::config::FormatConfig;
-use crate::error::Result;
+use crate::connector::LookupFunction;
+use crate::core::Schema;
+use crate::error::{Error, Result};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LookupOuter {
     pub schema: String,
-    #[serde(default)]
-    pub format: Option<FormatConfig>,
     #[serde(flatten)]
     pub inner: BoxedLookupConfig,
 }
@@ -23,13 +22,21 @@ pub trait LookupConfig: DynClone + Debug + Send + Sync {
         Ok(())
     }
 
-    fn build(&self, name: &str, outer: &LookupOuter) -> Result<Box<dyn LookupProvider>>;
+    fn build(&self, name: &str, schema: Schema) -> Result<Box<dyn LookupProvider>>;
 }
 
 dyn_clone::clone_trait_object!(LookupConfig);
 
 pub trait LookupProvider: DynClone + Debug + Send + Sync {
     fn name(&self) -> &str;
+    fn schema(&self) -> &Schema;
+
+    fn create_lookup_function(&self, _keys: Vec<usize>) -> Result<Box<dyn LookupFunction>> {
+        Err(Error::message(format!(
+            "lookup '{}' does not support creating lookup function yet",
+            self.name()
+        )))
+    }
 }
 
 dyn_clone::clone_trait_object!(LookupProvider);

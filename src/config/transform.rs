@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 use dyn_clone::DynClone;
 use serde::{Deserialize, Serialize};
 
-use crate::core::Schema;
+use crate::config::LookupProvider;
+use crate::core::{Schema, Session};
 use crate::error::{Error, Result};
 use crate::transform::Transform;
 
@@ -30,7 +32,7 @@ pub trait TransformConfig: DynClone + Debug + Send + Sync {
         None
     }
 
-    fn build(&self, name: &str, outer: &TransformOuter, input_schemas: Vec<InputSchema>) -> Result<Box<dyn TransformProvider>>;
+    fn build(&self, name: &str, input_schemas: Vec<InputSchema>, context: &BuildContext) -> Result<Box<dyn TransformProvider>>;
 }
 
 dyn_clone::clone_trait_object!(TransformConfig);
@@ -47,6 +49,12 @@ dyn_clone::clone_trait_object!(TransformProvider);
 pub struct InputSchema {
     pub input: String,
     pub schema: Schema,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BuildContext {
+    pub session: Session,
+    pub lookups: BTreeMap<String, Box<dyn LookupProvider>>,
 }
 
 pub fn single_input_schema<'a>(kind: &str, name: &str, input_schemas: &'a [InputSchema]) -> Result<&'a Schema> {

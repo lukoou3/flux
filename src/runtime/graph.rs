@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::config::{AppConfig, ApplicationConfig, InputSchema, union_input_schema};
+use crate::config::{AppConfig, ApplicationConfig, BuildContext, InputSchema, union_input_schema};
 use crate::core::{Schema, parse_schema};
 use crate::error::{Error, Result};
 
@@ -143,6 +143,7 @@ pub struct GraphEdge {
 #[derive(Debug, Default)]
 pub struct Graph {
     pub application: ApplicationConfig,
+    pub build_context: BuildContext,
     pub nodes: BTreeMap<NodeId, GraphNode>,
     pub edges: Vec<GraphEdge>,
     pub active_sinks: Vec<NodeId>,
@@ -198,12 +199,26 @@ impl<'a> GraphBuilder<'a> {
     }
 
     fn build(&mut self) -> Result<Graph> {
+        self.build_lookups()?;
         for sink_name in self.config.active_sink_names() {
             let sink_id = NodeId::new(sink_name.clone());
             self.graph.active_sinks.push(sink_id.clone());
             self.build_sink(&sink_id)?;
         }
         Ok(std::mem::take(&mut self.graph))
+    }
+
+    fn build_lookups(&mut self) -> Result<()> {
+        for (name, lookup) in &self.config.lookups {
+            let schema = parse_schema(&lookup.schema)?;
+            self.graph
+                .build_context
+                .session
+                .register_lookup(name.clone(), schema.clone())?;
+            let provider = lookup.inner.build(name, schema)?;
+            self.graph.build_context.lookups.insert(name.clone(), provider);
+        }
+        Ok(())
     }
 
     fn build_sink(&mut self, sink_id: &NodeId) -> Result<()> {
@@ -266,7 +281,9 @@ impl<'a> GraphBuilder<'a> {
 
         let (input_schemas, input_edges) = self.build_input_streams(&transform.inputs)?;
 
-        let provider = transform.inner.build(transform_id.as_str(), transform, input_schemas)?;
+        let provider = transform
+            .inner
+            .build(transform_id.as_str(), input_schemas, &self.graph.build_context)?;
         self.add_node(GraphNode {
             id: transform_id.clone(),
             parallelism: transform.parallelism.unwrap_or(self.config.application.parallelism),
@@ -465,5 +482,53 @@ active_sinks: [print_sink]
             err.to_string()
                 .contains("union transform 'unioned' expects all input schemas to be equal")
         );
+    }
+
+    #[test]
+    fn graph_builds_lookup_context() {
+        let config = parse_config(
+            r#"
+sources:
+  csv_file_source:
+    type: file
+    schema: "id int, cate_id int"
+    path: data/example.csv
+    format:
+      type: csv
+lookups:
+  category_lookup:
+    type: file
+    schema: "cate_id int, cate_name string"
+    path: data/category.json
+    format:
+      type: json
+sinks:
+  print_sink:
+    type: print
+    inputs: [csv_file_source]
+    format:
+      type: json
+active_sinks: [print_sink]
+"#,
+        );
+        config.validate().unwrap();
+
+        let graph = Graph::from_config(&config).unwrap();
+
+        assert!(graph.build_context.lookups.contains_key("category_lookup"));
+        assert_eq!(
+            graph
+                .build_context
+                .lookups
+                .get("category_lookup")
+                .unwrap()
+                .schema()
+                .to_string(),
+            "cate_id int, cate_name string"
+        );
+        assert!(matches!(
+            graph.build_context.session.resolve_relation("category_lookup").unwrap(),
+            crate::core::logical_plan::LogicalPlan::LookupRelation(_)
+        ));
     }
 }

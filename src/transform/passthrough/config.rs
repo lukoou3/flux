@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::config::{InputSchema, TransformConfig, TransformOuter, TransformProvider, single_input_schema};
+use crate::config::{BuildContext, InputSchema, TransformConfig, TransformProvider, single_input_schema};
 use crate::core::Schema;
 use crate::error::Result;
 use crate::transform::Transform;
@@ -11,11 +11,10 @@ pub struct PassthroughTransformConfig {}
 
 #[typetag::serde(name = "passthrough")]
 impl TransformConfig for PassthroughTransformConfig {
-    fn build(&self, name: &str, outer: &TransformOuter, input_schemas: Vec<InputSchema>) -> Result<Box<dyn TransformProvider>> {
+    fn build(&self, name: &str, input_schemas: Vec<InputSchema>, _context: &BuildContext) -> Result<Box<dyn TransformProvider>> {
         let input_schema = single_input_schema("passthrough transform", name, &input_schemas)?.clone();
         Ok(Box::new(PassthroughTransformProvider {
             name: name.to_string(),
-            inputs: outer.inputs.clone(),
             output_schema: input_schema,
         }))
     }
@@ -24,7 +23,6 @@ impl TransformConfig for PassthroughTransformConfig {
 #[derive(Clone, Debug)]
 pub struct PassthroughTransformProvider {
     pub name: String,
-    pub inputs: Vec<String>,
     pub output_schema: Schema,
 }
 

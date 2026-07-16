@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::config::{InputSchema, TransformConfig, TransformOuter, TransformProvider, single_input_schema};
+use crate::config::{BuildContext, InputSchema, TransformConfig, TransformProvider, single_input_schema};
 use crate::core::Schema;
 use crate::error::{Error, Result};
 use crate::transform::Transform;
@@ -20,14 +20,11 @@ impl TransformConfig for QueryTransformConfig {
         Ok(())
     }
 
-    fn build(&self, name: &str, outer: &TransformOuter, input_schemas: Vec<InputSchema>) -> Result<Box<dyn TransformProvider>> {
+    fn build(&self, name: &str, input_schemas: Vec<InputSchema>, context: &BuildContext) -> Result<Box<dyn TransformProvider>> {
         let input_schema = single_input_schema("query transform", name, &input_schemas)?;
-        let plan = QueryPlan::compile(&self.sql, input_schema)?;
+        let plan = QueryPlan::compile_with_session(&self.sql, input_schema, &context.session)?;
         Ok(Box::new(QueryTransformProvider {
             name: name.to_string(),
-            inputs: outer.inputs.clone(),
-            key_by: outer.key_by.clone(),
-            parallelism: outer.parallelism,
             sql: self.sql.clone(),
             output_schema: plan.output_schema().clone(),
             plan,
@@ -38,9 +35,6 @@ impl TransformConfig for QueryTransformConfig {
 #[derive(Clone, Debug)]
 pub struct QueryTransformProvider {
     pub name: String,
-    pub inputs: Vec<String>,
-    pub key_by: Vec<String>,
-    pub parallelism: Option<u16>,
     pub sql: String,
     pub output_schema: Schema,
     pub plan: QueryPlan,
