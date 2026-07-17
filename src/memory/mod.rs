@@ -79,6 +79,9 @@ impl MemoryTable {
         let row = GenericRow::from_row(row).into_row_ref();
         let primary_key = TableKey::from_row_keys(row.as_ref(), &self.primary_key);
         if let Some(old_row) = self.rows.get(&primary_key).cloned() {
+            if rows_equal(old_row.as_ref(), row.as_ref()) {
+                return Ok(());
+            }
             self.remove_from_indexes(&primary_key, old_row.as_ref());
         }
         self.rows.insert(primary_key.clone(), row.clone());
@@ -197,6 +200,10 @@ fn validate_key_fields(name: &str, schema: &Schema, keys: &[usize]) -> Result<()
 
 fn normalize_name(name: &str) -> String {
     name.to_ascii_lowercase()
+}
+
+fn rows_equal(left: &dyn Row, right: &dyn Row) -> bool {
+    left.len() == right.len() && (0..left.len()).all(|index| left.get(index) == right.get(index))
 }
 
 #[cfg(test)]
