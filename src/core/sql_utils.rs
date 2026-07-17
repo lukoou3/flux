@@ -8,6 +8,7 @@ use crate::core::optimizer::Optimizer;
 use crate::core::session::Session;
 use crate::error::{Error, Result};
 use crate::sql;
+use tracing::info;
 
 pub fn sql_plan(sql_text: &str, schema: &Schema) -> Result<LogicalPlan> {
     sql_plan_with_session(sql_text, schema, &Session::new())
@@ -15,13 +16,13 @@ pub fn sql_plan(sql_text: &str, schema: &Schema) -> Result<LogicalPlan> {
 
 pub fn sql_plan_with_session(sql_text: &str, schema: &Schema, base_session: &Session) -> Result<LogicalPlan> {
     let plan = sql::parse_query(sql_text)?;
-    analyze_and_optimize(plan, session_with_input(base_session, schema)?)
+    analyze_and_optimize("sqlPlan", sql_text, plan, session_with_input(base_session, schema)?)
 }
 
 pub fn parse_filter(condition: &str, schema: &Schema) -> Result<Filter> {
-    let condition = sql::parse_expr(condition)?;
-    let plan = LogicalPlan::Filter(Filter::new(condition, Arc::new(relation(schema))));
-    match analyze_and_optimize(plan, Session::new())? {
+    let condition_expr = sql::parse_expr(condition)?;
+    let plan = LogicalPlan::Filter(Filter::new(condition_expr, Arc::new(relation(schema))));
+    match analyze_and_optimize("parseFilter", condition, plan, Session::new())? {
         LogicalPlan::Filter(filter) => Ok(filter),
         plan => Err(Error::message(format!("expected filter plan, got {plan:?}"))),
     }
@@ -34,15 +35,22 @@ pub fn parse_expr(sql_text: &str, schema: &Schema) -> Result<Expression> {
         expr => Expr::UnresolvedAlias(Box::new(expr)),
     };
     let plan = LogicalPlan::Expression(Expression::new(expr, Arc::new(relation(schema))));
-    match analyze_and_optimize(plan, Session::new())? {
+    match analyze_and_optimize("parseExpression", sql_text, plan, Session::new())? {
         LogicalPlan::Expression(expression) => Ok(expression),
         plan => Err(Error::message(format!("expected expression plan, got {plan:?}"))),
     }
 }
 
-fn analyze_and_optimize(plan: LogicalPlan, session: Session) -> Result<LogicalPlan> {
-    let plan = Analyzer::new(session).analyze(plan)?;
-    Optimizer::new().optimize(plan)
+fn analyze_and_optimize(label: &str, sql_text: &str, plan: LogicalPlan, session: Session) -> Result<LogicalPlan> {
+    info!("{label} for {sql_text}:");
+    info!("parsed plan:\n{plan}");
+
+    let analyzed = Analyzer::new(session).analyze(plan)?;
+    info!("analyzed plan:\n{analyzed}");
+
+    let optimized = Optimizer::new().optimize(analyzed)?;
+    info!("optimized plan:\n{optimized}");
+    Ok(optimized)
 }
 
 fn session_with_input(base_session: &Session, schema: &Schema) -> Result<Session> {

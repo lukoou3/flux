@@ -4,6 +4,7 @@ use crate::core::DataType;
 use crate::core::expr::{Alias, AttributeReference, Expr};
 use crate::error::{Error, Result};
 
+mod display;
 mod tree_node;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
