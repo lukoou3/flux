@@ -1,4 +1,4 @@
-use crate::core::{RowRef, RowView};
+use crate::core::RowView;
 use crate::error::{Error, Result};
 use crate::memory::MemoryTableRef;
 use crate::runtime::RuntimeContext;
@@ -35,18 +35,14 @@ impl Transform for MemoryTableUpsertTransform {
     }
 
     fn process(&mut self, row: RowView<'_>, collector: &mut dyn Collector) -> Result<()> {
-        let row = row.into_row_ref();
-        let mut upsert_collector = SingleRowCollector::default();
-        self.upsert_operator.process(row.as_ref(), &mut upsert_collector)?;
+        let input = row.as_row();
+        let mut upsert_collector = TableUpsertCollector {
+            table_name: &self.table_name,
+            table: self.table.clone(),
+        };
+        self.upsert_operator.process(input, &mut upsert_collector)?;
 
-        if let Some(upsert_row) = upsert_collector.row {
-            self.table
-                .write()
-                .map_err(|_| Error::message(format!("memory table '{}' lock is poisoned", self.table_name)))?
-                .upsert(upsert_row.as_ref())?;
-        }
-
-        self.output_operator.process(row.as_ref(), collector)
+        self.output_operator.process(input, collector)
     }
 
     fn close(&mut self) -> Result<()> {
@@ -55,20 +51,19 @@ impl Transform for MemoryTableUpsertTransform {
     }
 }
 
-#[derive(Default)]
-struct SingleRowCollector {
-    row: Option<RowRef>,
+struct TableUpsertCollector<'a> {
+    table_name: &'a str,
+    table: MemoryTableRef,
 }
 
-impl Collector for SingleRowCollector {
+impl Collector for TableUpsertCollector<'_> {
     fn collect(&mut self, output: Option<&str>, row: RowView<'_>) -> Result<()> {
         if output.is_some() {
             return Err(Error::message("memory_table_upsert upsert sql must emit only default output"));
         }
-        if self.row.is_some() {
-            return Err(Error::message("memory_table_upsert upsert sql emitted more than one row"));
-        }
-        self.row = Some(row.into_row_ref());
-        Ok(())
+        self.table
+            .write()
+            .map_err(|_| Error::message(format!("memory table '{}' lock is poisoned", self.table_name)))?
+            .upsert(row.as_row())
     }
 }
