@@ -1,52 +1,21 @@
-use serde::{Deserialize, Serialize};
-
-use crate::config::{BuildContext, SinkConfig, SinkProvider};
+use crate::config::SinkProvider;
 use crate::connector::Sink;
-use crate::core::{Row, Schema};
+use crate::core::Row;
 use crate::error::{Error, Result};
 use crate::memory::MemoryTableRef;
 use crate::runtime::RuntimeContext;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct MemoryTableSinkConfig {
-    pub table: String,
-}
-
-#[typetag::serde(name = "memory_table")]
-impl SinkConfig for MemoryTableSinkConfig {
-    fn validate(&self) -> Result<()> {
-        if self.table.trim().is_empty() {
-            return Err(Error::message("memory table sink table is empty"));
-        }
-        Ok(())
-    }
-
-    fn build(&self, name: &str, input_schema: Schema, context: &BuildContext) -> Result<Box<dyn SinkProvider>> {
-        let table = context.memory_tables.table(&self.table)?;
-        let table_schema = table
-            .read()
-            .map_err(|_| Error::message(format!("memory table '{}' lock is poisoned", self.table)))?
-            .schema()
-            .clone();
-        if input_schema != table_schema {
-            return Err(Error::message(format!(
-                "memory table sink '{name}' input schema '{}' does not match table '{}' schema '{}'",
-                input_schema, self.table, table_schema
-            )));
-        }
-        Ok(Box::new(MemoryTableSinkProvider {
-            name: name.to_string(),
-            table_name: self.table.clone(),
-            table,
-        }))
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct MemoryTableSinkProvider {
     name: String,
     table_name: String,
     table: MemoryTableRef,
+}
+
+impl MemoryTableSinkProvider {
+    pub fn new(name: String, table_name: String, table: MemoryTableRef) -> Self {
+        Self { name, table_name, table }
+    }
 }
 
 impl SinkProvider for MemoryTableSinkProvider {
@@ -87,10 +56,9 @@ mod tests {
 
     use crate::config::{BuildContext, LookupProvider, SinkConfig};
     use crate::connector::memory::MemoryTableLookupProvider;
+    use crate::connector::memory::config::MemoryTableSinkConfig;
     use crate::core::{GenericRow, Value, parse_schema};
     use crate::memory::MemoryTableManager;
-
-    use super::*;
 
     #[test]
     fn memory_table_sink_upserts_and_lookup_reads_secondary_index() {

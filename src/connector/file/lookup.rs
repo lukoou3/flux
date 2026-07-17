@@ -4,37 +4,10 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use serde::{Deserialize, Serialize};
-
-use crate::config::{BoxedDecoderConfig, DecoderConfig, LookupConfig, LookupProvider};
+use crate::config::{BoxedDecoderConfig, DecoderConfig, LookupProvider};
 use crate::connector::LookupFunction;
 use crate::core::{Row, RowRef, Schema, Value};
 use crate::error::{Error, Result};
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct FileLookupConfig {
-    pub path: String,
-    pub format: BoxedDecoderConfig,
-}
-
-#[typetag::serde(name = "file")]
-impl LookupConfig for FileLookupConfig {
-    fn validate(&self) -> Result<()> {
-        if self.path.trim().is_empty() {
-            return Err(Error::message("file lookup path is empty"));
-        }
-        Ok(())
-    }
-
-    fn build(&self, name: &str, schema: Schema) -> Result<Box<dyn LookupProvider>> {
-        Ok(Box::new(FileLookupProvider::new(
-            name.to_string(),
-            schema,
-            self.format.clone(),
-            self.path.clone(),
-        )))
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct FileLookupProvider {
