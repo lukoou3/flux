@@ -2,7 +2,8 @@ use crate::core::expr::{
     BinaryOperator, BoundReference as LogicalBoundReference, Cast as LogicalCast, Expr, Literal as LogicalLiteral, Operator,
 };
 use crate::core::physical_expr::{
-    And, BinaryArithmetic, BinaryComparison, BoundReference, Cast, In, IsNotNull, IsNull, Literal, Not, Or, PhysicalExpr,
+    And, BinaryArithmetic, BinaryComparison, BoundReference, Cast, In, IsNotNull, IsNull, Like, Literal, Not, Or, PhysicalExpr,
+    RLike,
 };
 use crate::error::{Error, Result};
 
@@ -22,6 +23,14 @@ pub fn create_physical_expr(expr: &Expr) -> Result<Box<dyn PhysicalExpr>> {
             let list = in_expr.list.iter().map(create_physical_expr).collect::<Result<Vec<_>>>()?;
             Ok(Box::new(In::new(create_physical_expr(&in_expr.value)?, list)))
         }
+        Expr::Like(like) => Ok(Box::new(Like::new(
+            create_physical_expr(&like.expr)?,
+            create_physical_expr(&like.pattern)?,
+        ))),
+        Expr::RLike(like) => Ok(Box::new(RLike::new(
+            create_physical_expr(&like.expr)?,
+            create_physical_expr(&like.pattern)?,
+        ))),
         Expr::ScalarFunction(function) => function.create_physical_expr(),
         Expr::BinaryOperator(BinaryOperator { left, op, right }) => create_binary_physical_expr(left, *op, right),
         Expr::UnresolvedAttribute(_)
@@ -29,9 +38,9 @@ pub fn create_physical_expr(expr: &Expr) -> Result<Box<dyn PhysicalExpr>> {
         | Expr::UnresolvedExtractValue(_)
         | Expr::AttributeReference(_)
         | Expr::UnresolvedFunction(_)
-        | Expr::UnresolvedGenerator(_)
-        | Expr::Like(_)
-        | Expr::RLike(_) => Err(Error::message(format!("expression must be analyzed before physical planning: {expr:?}"))),
+        | Expr::UnresolvedGenerator(_) => {
+            Err(Error::message(format!("expression must be analyzed before physical planning: {expr:?}")))
+        }
     }
 }
 

@@ -14,6 +14,7 @@ mod conditional;
 mod math;
 mod null;
 mod predicate;
+mod regexp;
 mod scalar_function;
 mod string;
 mod tree_node;
@@ -24,6 +25,7 @@ pub use conditional::*;
 pub use math::*;
 pub use null::*;
 pub use predicate::*;
+pub use regexp::*;
 pub use scalar_function::*;
 pub use string::*;
 

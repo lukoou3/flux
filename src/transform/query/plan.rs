@@ -190,6 +190,27 @@ mod tests {
     }
 
     #[test]
+    fn expression_root_runs_regexp_functions() {
+        let schema = parse_schema("name string, raw string").unwrap();
+        let plan = QueryPlan::compile(
+            "select regexp_extract(name, '([a-z]+)([0-9]+)', 2) as number, regexp_replace(raw, '[0-9]+', '#') as masked from tbl",
+            &schema,
+        )
+        .unwrap();
+        assert_eq!(plan.output_schema().to_string(), "number string, masked string");
+
+        let mut transform = plan.create_transform().unwrap();
+        let input = GenericRow::new(vec![Value::string("alice123"), Value::string("id=123,name=alice")]);
+        let mut collector = TestCollector::default();
+
+        transform.process(RowView::borrowed(&input), &mut collector).unwrap();
+
+        let output = collector.row.unwrap();
+        assert_eq!(output.get_string(0).unwrap(), "123");
+        assert_eq!(output.get_string(1).unwrap(), "id=#,name=alice");
+    }
+
+    #[test]
     fn expression_root_runs_concat_split_and_split_part() {
         let schema = parse_schema("first string, middle string, last string, path string").unwrap();
         let plan = QueryPlan::compile(

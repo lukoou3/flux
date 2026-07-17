@@ -47,6 +47,30 @@ fn predicate_treats_null_as_false() {
 }
 
 #[test]
+fn rlike_matches_regular_expression() {
+    let expr = Expr::col(0, DataType::String).rlike(Expr::string_lit("^user-[0-9]+$"));
+    let physical = create_physical_expr(&expr).unwrap();
+
+    let row = GenericRow::new(vec![Value::string("user-42")]);
+    assert_eq!(physical.eval(&row).unwrap(), Value::Boolean(true));
+
+    let row = GenericRow::new(vec![Value::string("device-42")]);
+    assert_eq!(physical.eval(&row).unwrap(), Value::Boolean(false));
+}
+
+#[test]
+fn like_matches_sql_pattern() {
+    let expr = Expr::col(0, DataType::String).like(Expr::string_lit("user-%"));
+    let physical = create_physical_expr(&expr).unwrap();
+
+    let row = GenericRow::new(vec![Value::string("user-42")]);
+    assert_eq!(physical.eval(&row).unwrap(), Value::Boolean(true));
+
+    let row = GenericRow::new(vec![Value::string("device-42")]);
+    assert_eq!(physical.eval(&row).unwrap(), Value::Boolean(false));
+}
+
+#[test]
 fn direct_in_expression_uses_linear_in() {
     let expr =
         Expr::col(0, DataType::Int).in_list(vec![Expr::int_lit(1), Expr::int_lit(2), Expr::null_lit().cast(DataType::Int)]);

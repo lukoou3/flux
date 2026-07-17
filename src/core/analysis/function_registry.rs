@@ -4,7 +4,8 @@ use std::sync::{LazyLock, RwLock};
 use crate::core::DataType;
 use crate::core::expr::{
     Bin, BitwiseNot, CaseWhen, Ceil, Coalesce, Concat, ConcatWs, Expr, Floor, GetArrayItem, GetStructField, Greatest, If, Least,
-    Length, Lower, Pow, Round, SplitPart, StringReplace, StringSplit, StringTrim, Substring, UnaryMinus, Upper,
+    Length, Lower, Pow, RegExpExtract, RegExpReplace, Round, SplitPart, StringReplace, StringSplit, StringTrim, Substring,
+    UnaryMinus, Upper,
 };
 use crate::error::{Error, Result};
 
@@ -88,6 +89,8 @@ fn builtin_function_registry() -> FunctionRegistry {
         "substring" | "substr" => Substring::try_new,
         "trim" => StringTrim::try_new,
         "replace" => StringReplace::try_new,
+        "regexp_extract" => RegExpExtract::try_new,
+        "regexp_replace" => RegExpReplace::try_new,
         "concat" => Concat::try_new,
         "concat_ws" => ConcatWs::try_new,
         "split" => StringSplit::try_new,
