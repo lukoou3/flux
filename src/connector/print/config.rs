@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::config::{BoxedEncoderConfig, SinkConfig, SinkProvider};
+use crate::config::{BoxedEncoderConfig, BuildContext, SinkConfig, SinkProvider};
 use crate::connector::Sink;
 use crate::connector::print::PrintSink;
 use crate::core::Schema;
@@ -13,7 +13,7 @@ pub struct PrintSinkConfig {
 
 #[typetag::serde(name = "print")]
 impl SinkConfig for PrintSinkConfig {
-    fn build(&self, name: &str, input_schema: Schema) -> Result<Box<dyn SinkProvider>> {
+    fn build(&self, name: &str, input_schema: Schema, _context: &BuildContext) -> Result<Box<dyn SinkProvider>> {
         Ok(Box::new(PrintSinkProvider {
             name: name.to_string(),
             format: self.format.clone(),

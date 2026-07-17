@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::config::{AppConfig, ApplicationConfig, BuildContext, InputSchema, union_input_schema};
+use crate::connector::MemoryTableLookupProvider;
 use crate::core::{Schema, parse_schema};
 use crate::error::{Error, Result};
 
@@ -199,6 +200,7 @@ impl<'a> GraphBuilder<'a> {
     }
 
     fn build(&mut self) -> Result<Graph> {
+        self.build_memory_tables()?;
         self.build_lookups()?;
         for sink_name in self.config.active_sink_names() {
             let sink_id = NodeId::new(sink_name.clone());
@@ -206,6 +208,27 @@ impl<'a> GraphBuilder<'a> {
             self.build_sink(&sink_id)?;
         }
         Ok(std::mem::take(&mut self.graph))
+    }
+
+    fn build_memory_tables(&mut self) -> Result<()> {
+        for (name, table) in &self.config.memory_tables {
+            let schema = parse_schema(&table.schema)?;
+            let primary_key = field_indexes("memory table primary_key", name, &schema, &table.primary_key)?;
+            let table_ref = self
+                .graph
+                .build_context
+                .memory_tables
+                .register_table(name.clone(), schema.clone(), primary_key)?;
+            self.graph
+                .build_context
+                .session
+                .register_lookup(name.clone(), schema.clone())?;
+            self.graph
+                .build_context
+                .lookups
+                .insert(name.clone(), Box::new(MemoryTableLookupProvider::new(name.clone(), schema, table_ref)));
+        }
+        Ok(())
     }
 
     fn build_lookups(&mut self) -> Result<()> {
@@ -234,7 +257,7 @@ impl<'a> GraphBuilder<'a> {
         let (input_schemas, input_edges) = self.build_input_streams(&sink.inputs)?;
         let input_schema = union_input_schema("sink", sink_id.as_str(), &input_schemas)?;
 
-        let provider = sink.inner.build(sink_id.as_str(), input_schema)?;
+        let provider = sink.inner.build(sink_id.as_str(), input_schema, &self.graph.build_context)?;
         self.add_node(GraphNode {
             id: sink_id.clone(),
             parallelism: sink.parallelism.unwrap_or(self.config.application.parallelism),
@@ -367,6 +390,20 @@ impl<'a> GraphBuilder<'a> {
     fn leave(&mut self, id: &NodeId) {
         self.visiting.remove(id);
     }
+}
+
+fn field_indexes(kind: &str, owner: &str, schema: &Schema, fields: &[String]) -> Result<Vec<usize>> {
+    if fields.is_empty() {
+        return Err(Error::message(format!("{kind} for '{owner}' must not be empty")));
+    }
+    fields
+        .iter()
+        .map(|field| {
+            schema
+                .index_of(field)
+                .ok_or_else(|| Error::message(format!("{kind} for '{owner}' references unknown field '{field}'")))
+        })
+        .collect()
 }
 
 #[cfg(test)]

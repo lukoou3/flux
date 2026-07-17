@@ -50,9 +50,13 @@ impl QueryPlan {
         &self.output_schema
     }
 
+    pub(crate) fn create_operator(&self) -> Result<Box<dyn ProcessOperator>> {
+        build_process_operator_chain(self.plan.clone(), &self.context)
+    }
+
     pub fn create_transform(&self) -> Result<QueryTransform> {
         Ok(QueryTransform {
-            operator: build_process_operator_chain(self.plan.clone(), &self.context)?,
+            operator: self.create_operator()?,
         })
     }
 }
@@ -482,7 +486,11 @@ mod tests {
         session.register_lookup(name.to_string(), schema.clone()).unwrap();
         let mut lookups = BTreeMap::new();
         lookups.insert(name.to_string(), Box::new(TestLookupProvider { schema, rows }) as Box<dyn LookupProvider>);
-        BuildContext { session, lookups }
+        BuildContext {
+            session,
+            lookups,
+            ..BuildContext::default()
+        }
     }
 
     fn runtime_context() -> RuntimeContext {

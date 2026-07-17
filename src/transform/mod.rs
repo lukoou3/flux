@@ -5,6 +5,7 @@ use crate::error::Result;
 use crate::runtime::RuntimeContext;
 
 pub mod filter;
+pub mod memory_table_upsert;
 pub(crate) mod operator;
 pub mod passthrough;
 pub mod query;
@@ -12,6 +13,7 @@ pub mod router;
 pub mod union;
 
 pub use filter::*;
+pub use memory_table_upsert::*;
 pub use passthrough::*;
 pub use query::*;
 pub use router::*;

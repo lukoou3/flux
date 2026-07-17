@@ -4,7 +4,8 @@ use crate::core::physical_expr::Predicate;
 use crate::core::{RowRef, RowView};
 use crate::error::{Error, Result};
 use crate::runtime::RuntimeContext;
-use crate::transform::query::{QueryPlan, QueryTransform};
+use crate::transform::operator::ProcessOperator;
+use crate::transform::query::QueryPlan;
 use crate::transform::{Collector, Transform};
 
 #[derive(Clone, Debug)]
@@ -75,7 +76,7 @@ impl RouterRoute {
             })
             .transpose()?;
         let action = match plan.query {
-            Some(query) => RouteAction::Query(query.create_transform()?),
+            Some(query) => RouteAction::Query(query.create_operator()?),
             None => RouteAction::Passthrough,
         };
         Ok(Self {
@@ -107,7 +108,7 @@ impl RouterRoute {
                     output: &self.output,
                     inner: collector,
                 };
-                query.process(RowView::shared(row), &mut collector)
+                query.process(row.as_ref(), &mut collector)
             }
         }
     }
@@ -122,7 +123,7 @@ impl RouterRoute {
 
 enum RouteAction {
     Passthrough,
-    Query(QueryTransform),
+    Query(Box<dyn ProcessOperator>),
 }
 
 struct RouteCollector<'a> {

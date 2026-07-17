@@ -1,5 +1,6 @@
 mod format;
 mod lookup;
+mod memory_table;
 mod sink;
 mod source;
 mod transform;
@@ -16,6 +17,7 @@ use crate::utils::size::StorageSize;
 
 pub use format::*;
 pub use lookup::*;
+pub use memory_table::*;
 pub use sink::*;
 pub use source::*;
 pub use transform::*;
@@ -28,6 +30,8 @@ pub struct AppConfig {
     pub logging: LoggingConfig,
     #[serde(default)]
     pub sources: BTreeMap<String, SourceOuter>,
+    #[serde(default)]
+    pub memory_tables: BTreeMap<String, MemoryTableConfig>,
     #[serde(default)]
     pub lookups: BTreeMap<String, LookupOuter>,
     #[serde(default)]
@@ -109,6 +113,11 @@ impl AppConfig {
             source.inner.validate()?;
         }
 
+        for (name, table) in &self.memory_tables {
+            let schema = parse_schema_with_context("memory table", name, &table.schema)?;
+            validate_field_names("memory table primary_key", name, &schema, &table.primary_key)?;
+        }
+
         for (name, lookup) in &self.lookups {
             parse_schema_with_context("lookup", name, &lookup.schema)?;
             lookup.inner.validate()?;
@@ -170,6 +179,7 @@ impl AppConfig {
         let mut names = BTreeSet::new();
         for (kind, keys) in [
             ("source", self.sources.keys().collect::<Vec<_>>()),
+            ("memory_table", self.memory_tables.keys().collect::<Vec<_>>()),
             ("lookup", self.lookups.keys().collect::<Vec<_>>()),
             ("transform", self.transforms.keys().collect::<Vec<_>>()),
             ("sink", self.sinks.keys().collect::<Vec<_>>()),
@@ -262,10 +272,20 @@ pub fn load_from_path(path: impl AsRef<Path>) -> Result<AppConfig> {
     Ok(config)
 }
 
-fn parse_schema_with_context(kind: &str, name: &str, schema: &str) -> Result<()> {
-    parse_schema(schema)
-        .map(|_| ())
-        .map_err(|err| Error::message(format!("invalid {kind} '{name}' schema '{schema}': {err}")))
+fn parse_schema_with_context(kind: &str, name: &str, schema: &str) -> Result<crate::core::Schema> {
+    parse_schema(schema).map_err(|err| Error::message(format!("invalid {kind} '{name}' schema '{schema}': {err}")))
+}
+
+fn validate_field_names(kind: &str, name: &str, schema: &crate::core::Schema, fields: &[String]) -> Result<()> {
+    if fields.is_empty() {
+        return Err(Error::message(format!("{kind} for '{name}' must not be empty")));
+    }
+    for field in fields {
+        if schema.index_of(field).is_none() {
+            return Err(Error::message(format!("{kind} for '{name}' references unknown field '{field}'")));
+        }
+    }
+    Ok(())
 }
 
 fn validate_logging_level(level: &str) -> Result<()> {
@@ -307,6 +327,42 @@ active_sinks: [duplicated]
         );
 
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn memory_table_validates_primary_key_and_unique_name() {
+        let config = parse_config(
+            r#"
+memory_tables:
+  users:
+    schema: "id int, phone string"
+    primary_key: [id]
+sources:
+  events:
+    type: file
+    schema: "id int"
+    path: data/events.csv
+    format:
+      type: csv
+sinks:
+  users:
+    type: print
+    inputs: [events]
+    format:
+      type: json
+"#,
+        );
+        assert!(config.validate().is_err());
+
+        let invalid_key = parse_config(
+            r#"
+memory_tables:
+  users:
+    schema: "id int, phone string"
+    primary_key: [missing]
+"#,
+        );
+        assert!(invalid_key.validate().is_err());
     }
 
     #[test]

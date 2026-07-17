@@ -332,4 +332,56 @@ active_sinks: [left_sink, right_sink]
         assert!(chain_graph.edges.iter().any(|edge| edge.stream.to_string() == "route.left"));
         assert!(chain_graph.edges.iter().any(|edge| edge.stream.to_string() == "route.right"));
     }
+
+    #[test]
+    fn memory_table_upsert_and_query_can_chain_from_config() {
+        let config = parse_config(
+            r#"
+memory_tables:
+  users:
+    schema: "id int, phone string, name string"
+    primary_key: [id]
+sources:
+  events:
+    type: inline
+    schema: "user_id int, phone string, name string"
+    data:
+      - "1,100,Alice"
+    format:
+      type: csv
+transforms:
+  update_users:
+    type: memory_table_upsert
+    inputs: [events]
+    upsert:
+      table: users
+      sql: "select user_id as id, phone, name from tbl"
+    output:
+      sql: "select * from tbl"
+  enrich:
+    type: query
+    inputs: [update_users]
+    sql: "select a.user_id, b.name from tbl a left join users b on a.user_id = b.id"
+sinks:
+  print_sink:
+    type: print
+    inputs: [enrich]
+    format:
+      type: json
+active_sinks: [print_sink]
+"#,
+        );
+        config.validate().unwrap();
+        let graph = Graph::from_config(&config).unwrap();
+        let chain_graph = ChainGraph::from_graph(&graph).unwrap();
+
+        assert_eq!(chain_graph.chains.len(), 1);
+        let nodes = chain_graph.chains[0]
+            .nodes
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
+        assert_eq!(nodes, vec!["events", "update_users", "enrich", "print_sink"]);
+        assert!(chain_graph.edges.is_empty());
+    }
 }

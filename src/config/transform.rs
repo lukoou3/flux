@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::LookupProvider;
 use crate::core::{Schema, Session};
 use crate::error::{Error, Result};
+use crate::memory::MemoryTableManager;
 use crate::transform::Transform;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -55,6 +56,7 @@ pub struct InputSchema {
 pub struct BuildContext {
     pub session: Session,
     pub lookups: BTreeMap<String, Box<dyn LookupProvider>>,
+    pub memory_tables: MemoryTableManager,
 }
 
 pub fn single_input_schema<'a>(kind: &str, name: &str, input_schemas: &'a [InputSchema]) -> Result<&'a Schema> {
