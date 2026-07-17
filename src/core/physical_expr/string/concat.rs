@@ -28,9 +28,9 @@ impl PhysicalExpr for Concat {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         let mut output = String::new();
-        for arg in &self.args {
+        for arg in &mut self.args {
             let value = arg.eval(input)?;
             if value.is_null() {
                 return Ok(Value::Null);

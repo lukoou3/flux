@@ -24,16 +24,16 @@ impl Substring {
 }
 
 impl TernaryExpr for Substring {
-    fn child1(&self) -> &dyn PhysicalExpr {
-        self.str.as_ref()
+    fn child1(&mut self) -> &mut dyn PhysicalExpr {
+        self.str.as_mut()
     }
 
-    fn child2(&self) -> &dyn PhysicalExpr {
-        self.pos.as_ref()
+    fn child2(&mut self) -> &mut dyn PhysicalExpr {
+        self.pos.as_mut()
     }
 
-    fn child3(&self) -> &dyn PhysicalExpr {
-        self.len.as_ref()
+    fn child3(&mut self) -> &mut dyn PhysicalExpr {
+        self.len.as_mut()
     }
 
     fn null_safe_eval(&self, str: Value, pos: Value, len: Value) -> Result<Value> {
@@ -54,7 +54,7 @@ impl PhysicalExpr for Substring {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         self.eval_ternary(input)
     }
 }

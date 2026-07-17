@@ -27,7 +27,7 @@ impl PhysicalExpr for Cast {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         cast_value(self.child.eval(input)?, &self.data_type)
     }
 }

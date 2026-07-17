@@ -30,7 +30,7 @@ impl PhysicalExpr for GetStructField {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         match self.child.eval(input)? {
             Value::Null => Ok(Value::Null),
             Value::Struct(row) => {
@@ -71,7 +71,7 @@ impl PhysicalExpr for GetArrayItem {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         let array = self.child.eval(input)?;
         if array.is_null() {
             return Ok(Value::Null);

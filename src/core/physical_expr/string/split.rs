@@ -22,12 +22,12 @@ impl StringSplit {
 }
 
 impl BinaryExpr for StringSplit {
-    fn left(&self) -> &dyn PhysicalExpr {
-        self.str.as_ref()
+    fn left(&mut self) -> &mut dyn PhysicalExpr {
+        self.str.as_mut()
     }
 
-    fn right(&self) -> &dyn PhysicalExpr {
-        self.delimiter.as_ref()
+    fn right(&mut self) -> &mut dyn PhysicalExpr {
+        self.delimiter.as_mut()
     }
 
     fn null_safe_eval(&self, str: Value, delimiter: Value) -> Result<Value> {
@@ -46,7 +46,7 @@ impl PhysicalExpr for StringSplit {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         self.eval_binary(input)
     }
 }

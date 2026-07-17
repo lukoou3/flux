@@ -22,12 +22,12 @@ impl StringTrim {
 }
 
 impl BinaryExpr for StringTrim {
-    fn left(&self) -> &dyn PhysicalExpr {
-        self.src_str.as_ref()
+    fn left(&mut self) -> &mut dyn PhysicalExpr {
+        self.src_str.as_mut()
     }
 
-    fn right(&self) -> &dyn PhysicalExpr {
-        self.trim_str.as_ref()
+    fn right(&mut self) -> &mut dyn PhysicalExpr {
+        self.trim_str.as_mut()
     }
 
     fn null_safe_eval(&self, src_str: Value, trim_str: Value) -> Result<Value> {
@@ -55,7 +55,7 @@ impl PhysicalExpr for StringTrim {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         self.eval_binary(input)
     }
 }

@@ -33,7 +33,7 @@ impl PhysicalExpr for If {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         match self.predicate.eval(input)? {
             Value::Boolean(true) => self.true_value.eval(input),
             _ => self.false_value.eval(input),

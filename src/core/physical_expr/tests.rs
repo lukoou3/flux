@@ -7,7 +7,7 @@ fn eval_arithmetic_expression() {
     let expr = Expr::col(0, DataType::Int)
         .binary(Operator::Plus, Expr::col(1, DataType::Int))
         .binary(Operator::Multiply, Expr::int_lit(2));
-    let physical = create_physical_expr(&expr).unwrap();
+    let mut physical = create_physical_expr(&expr).unwrap();
     let row = GenericRow::new(vec![Value::int(3), Value::int(4)]);
 
     assert_eq!(physical.eval(&row).unwrap(), Value::int(14));
@@ -16,7 +16,7 @@ fn eval_arithmetic_expression() {
 #[test]
 fn eval_three_valued_and() {
     let expr = Expr::col(0, DataType::Boolean).and(Expr::col(1, DataType::Boolean));
-    let physical = create_physical_expr(&expr).unwrap();
+    let mut physical = create_physical_expr(&expr).unwrap();
 
     let row = GenericRow::new(vec![Value::Null, Value::boolean(true)]);
     assert_eq!(physical.eval(&row).unwrap(), Value::Null);
@@ -27,7 +27,7 @@ fn eval_three_valued_and() {
 
 #[test]
 fn projection_evaluates_fields() {
-    let projection = Projection::new(vec![
+    let mut projection = Projection::new(vec![
         Expr::col(1, DataType::String),
         Expr::col(0, DataType::Int).binary(Operator::Plus, Expr::int_lit(1)),
     ])
@@ -40,7 +40,7 @@ fn projection_evaluates_fields() {
 
 #[test]
 fn predicate_treats_null_as_false() {
-    let predicate = Predicate::from_expr(&Expr::col(0, DataType::Int).gt(Expr::int_lit(10))).unwrap();
+    let mut predicate = Predicate::from_expr(&Expr::col(0, DataType::Int).gt(Expr::int_lit(10))).unwrap();
     let row = GenericRow::new(vec![Value::Null]);
 
     assert!(!predicate.eval(&row).unwrap());
@@ -49,7 +49,7 @@ fn predicate_treats_null_as_false() {
 #[test]
 fn rlike_matches_regular_expression() {
     let expr = Expr::col(0, DataType::String).rlike(Expr::string_lit("^user-[0-9]+$"));
-    let physical = create_physical_expr(&expr).unwrap();
+    let mut physical = create_physical_expr(&expr).unwrap();
 
     let row = GenericRow::new(vec![Value::string("user-42")]);
     assert_eq!(physical.eval(&row).unwrap(), Value::Boolean(true));
@@ -61,7 +61,7 @@ fn rlike_matches_regular_expression() {
 #[test]
 fn like_matches_sql_pattern() {
     let expr = Expr::col(0, DataType::String).like(Expr::string_lit("user-%"));
-    let physical = create_physical_expr(&expr).unwrap();
+    let mut physical = create_physical_expr(&expr).unwrap();
 
     let row = GenericRow::new(vec![Value::string("user-42")]);
     assert_eq!(physical.eval(&row).unwrap(), Value::Boolean(true));
@@ -74,7 +74,7 @@ fn like_matches_sql_pattern() {
 fn direct_in_expression_uses_linear_in() {
     let expr =
         Expr::col(0, DataType::Int).in_list(vec![Expr::int_lit(1), Expr::int_lit(2), Expr::null_lit().cast(DataType::Int)]);
-    let physical = create_physical_expr(&expr).unwrap();
+    let mut physical = create_physical_expr(&expr).unwrap();
     assert!(physical.as_any().is::<In>());
 
     let row = GenericRow::new(vec![Value::int(3)]);
@@ -87,7 +87,7 @@ fn direct_in_expression_uses_linear_in() {
 #[test]
 fn in_with_runtime_list_uses_linear_in() {
     let expr = Expr::col(0, DataType::Int).in_list(vec![Expr::col(1, DataType::Int), Expr::int_lit(2)]);
-    let physical = create_physical_expr(&expr).unwrap();
+    let mut physical = create_physical_expr(&expr).unwrap();
     assert!(physical.as_any().is::<In>());
 
     let row = GenericRow::new(vec![Value::int(1), Value::int(1)]);

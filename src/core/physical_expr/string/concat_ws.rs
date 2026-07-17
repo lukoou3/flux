@@ -30,7 +30,7 @@ impl PhysicalExpr for ConcatWs {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         let sep = self.sep.eval(input)?;
         if sep.is_null() {
             return Ok(Value::Null);
@@ -39,7 +39,7 @@ impl PhysicalExpr for ConcatWs {
 
         let mut output = String::new();
         let mut first = true;
-        for arg in &self.str_args {
+        for arg in &mut self.str_args {
             let value = arg.eval(input)?;
             if value.is_null() {
                 continue;

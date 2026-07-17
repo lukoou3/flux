@@ -27,12 +27,12 @@ impl BinaryArithmetic {
 }
 
 impl BinaryExpr for BinaryArithmetic {
-    fn left(&self) -> &dyn PhysicalExpr {
-        self.left.as_ref()
+    fn left(&mut self) -> &mut dyn PhysicalExpr {
+        self.left.as_mut()
     }
 
-    fn right(&self) -> &dyn PhysicalExpr {
-        self.right.as_ref()
+    fn right(&mut self) -> &mut dyn PhysicalExpr {
+        self.right.as_mut()
     }
 
     fn null_safe_eval(&self, left: Value, right: Value) -> Result<Value> {
@@ -49,7 +49,7 @@ impl PhysicalExpr for BinaryArithmetic {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         self.eval_binary(input)
     }
 }
@@ -68,12 +68,12 @@ impl BinaryComparison {
 }
 
 impl BinaryExpr for BinaryComparison {
-    fn left(&self) -> &dyn PhysicalExpr {
-        self.left.as_ref()
+    fn left(&mut self) -> &mut dyn PhysicalExpr {
+        self.left.as_mut()
     }
 
-    fn right(&self) -> &dyn PhysicalExpr {
-        self.right.as_ref()
+    fn right(&mut self) -> &mut dyn PhysicalExpr {
+        self.right.as_mut()
     }
 
     fn null_safe_eval(&self, left: Value, right: Value) -> Result<Value> {
@@ -90,7 +90,7 @@ impl PhysicalExpr for BinaryComparison {
         &DataType::Boolean
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         self.eval_binary(input)
     }
 }
@@ -116,7 +116,7 @@ impl PhysicalExpr for And {
         &DataType::Boolean
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         let left = self.left.eval(input)?;
         if matches!(left, Value::Boolean(false)) {
             return Ok(Value::Boolean(false));
@@ -158,7 +158,7 @@ impl PhysicalExpr for Or {
         &DataType::Boolean
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         let left = self.left.eval(input)?;
         if matches!(left, Value::Boolean(true)) {
             return Ok(Value::Boolean(true));

@@ -93,8 +93,8 @@ impl RouterRoute {
         Ok(())
     }
 
-    fn matches(&self, row: &RowRef) -> Result<bool> {
-        match &self.condition {
+    fn matches(&mut self, row: &RowRef) -> Result<bool> {
+        match &mut self.condition {
             Some(condition) => condition.eval(row.as_ref()),
             None => Ok(true),
         }

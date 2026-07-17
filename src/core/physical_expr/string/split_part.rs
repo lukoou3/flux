@@ -24,16 +24,16 @@ impl SplitPart {
 }
 
 impl TernaryExpr for SplitPart {
-    fn child1(&self) -> &dyn PhysicalExpr {
-        self.str.as_ref()
+    fn child1(&mut self) -> &mut dyn PhysicalExpr {
+        self.str.as_mut()
     }
 
-    fn child2(&self) -> &dyn PhysicalExpr {
-        self.delimiter.as_ref()
+    fn child2(&mut self) -> &mut dyn PhysicalExpr {
+        self.delimiter.as_mut()
     }
 
-    fn child3(&self) -> &dyn PhysicalExpr {
-        self.part.as_ref()
+    fn child3(&mut self) -> &mut dyn PhysicalExpr {
+        self.part.as_mut()
     }
 
     fn null_safe_eval(&self, str: Value, delimiter: Value, part: Value) -> Result<Value> {
@@ -66,7 +66,7 @@ impl PhysicalExpr for SplitPart {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         self.eval_ternary(input)
     }
 }

@@ -22,7 +22,7 @@ impl OptimizerRule for ConstantFolding {
         plan.transform_up_expressions(|expr| match expr {
             expr @ Expr::Literal(_) => Ok(Transformed::no(expr)),
             expr if expr.foldable() => {
-                let physical = create_physical_expr(&expr)?;
+                let mut physical = create_physical_expr(&expr)?;
                 let value = physical.eval(&GenericRow::new(Vec::new()))?;
                 Ok(Transformed::yes(Expr::lit(value, physical.data_type().clone())))
             }
@@ -151,7 +151,7 @@ mod tests {
             panic!("expected expression plan");
         };
         assert!(matches!(&expr, Expr::ScalarFunction(function) if function.as_any().is::<InSet>()));
-        let physical = create_physical_expr(&expr).unwrap();
+        let mut physical = create_physical_expr(&expr).unwrap();
         assert_eq!(physical.eval(&GenericRow::new(vec![Value::int(7)])).unwrap(), Value::boolean(true));
         assert_eq!(physical.eval(&GenericRow::new(vec![Value::int(20)])).unwrap(), Value::boolean(false));
     }

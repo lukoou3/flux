@@ -24,7 +24,7 @@ impl PhysicalExpr for IsNull {
         &DataType::Boolean
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         Ok(Value::Boolean(self.child.eval(input)?.is_null()))
     }
 }

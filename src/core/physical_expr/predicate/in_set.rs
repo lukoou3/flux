@@ -28,7 +28,7 @@ impl PhysicalExpr for InSet {
         &DataType::Boolean
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         let value = self.value.eval(input)?;
         if value.is_null() {
             return Ok(Value::Null);

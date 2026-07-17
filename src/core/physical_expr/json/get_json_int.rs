@@ -6,7 +6,7 @@ use jsonpath_rust::query::js_path_process;
 use serde_json::Value as JsonValue;
 
 use crate::core::physical_expr::{Literal, PhysicalExpr};
-use crate::core::{DataType, GenericRow, Row, Value};
+use crate::core::{DataType, Row, Value};
 use crate::error::Result;
 
 #[derive(Debug)]
@@ -69,7 +69,7 @@ impl PhysicalExpr for GetJsonInt {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         let json = self.json.eval(input)?;
         if json.is_null() {
             return Ok(Value::Null);
@@ -99,9 +99,7 @@ fn compile_literal_path(path: &dyn PhysicalExpr) -> (JpQuery, bool) {
     let Some(literal) = path.as_any().downcast_ref::<Literal>() else {
         return (JpQuery::new(Vec::new()), false);
     };
-    let Ok(value) = literal.eval(&GenericRow::new(Vec::new())) else {
-        return (JpQuery::new(Vec::new()), true);
-    };
+    let value = literal.value();
     if value.is_null() {
         return (JpQuery::new(Vec::new()), true);
     }

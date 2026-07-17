@@ -17,7 +17,7 @@ impl Predicate {
         Ok(Self::new(create_physical_expr(expr)?))
     }
 
-    pub fn eval(&self, input: &dyn Row) -> Result<bool> {
+    pub fn eval(&mut self, input: &dyn Row) -> Result<bool> {
         match self.expr.eval(input)? {
             Value::Boolean(value) => Ok(value),
             Value::Null => Ok(false),

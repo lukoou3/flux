@@ -29,8 +29,8 @@ impl PhysicalExpr for Coalesce {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
-        for child in &self.children {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
+        for child in &mut self.children {
             let value = child.eval(input)?;
             if !value.is_null() {
                 return Ok(value);

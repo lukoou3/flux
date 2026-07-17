@@ -25,7 +25,7 @@ impl PhysicalExpr for BoundReference {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         if self.ordinal >= input.len() {
             return Err(Error::message(format!(
                 "bound reference index {} out of row length {}",

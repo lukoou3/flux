@@ -31,8 +31,8 @@ impl PhysicalExpr for CaseWhen {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
-        for (condition, value) in &self.branches {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
+        for (condition, value) in &mut self.branches {
             if condition.eval(input)?.is_true() {
                 return value.eval(input);
             }

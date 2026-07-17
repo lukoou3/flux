@@ -28,7 +28,7 @@ impl PhysicalExpr for Floor {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         Ok(match self.child.eval(input)? {
             Value::Null => Value::Null,
             Value::Long(value) => Value::Long(value),

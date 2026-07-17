@@ -25,14 +25,14 @@ impl PhysicalExpr for In {
         &DataType::Boolean
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         let value = self.value.eval(input)?;
         if value.is_null() {
             return Ok(Value::Null);
         }
 
         let mut has_null = false;
-        for item in &self.list {
+        for item in &mut self.list {
             let item = item.eval(input)?;
             if item.is_null() {
                 has_null = true;

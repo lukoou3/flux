@@ -4,7 +4,7 @@ use regex::Regex;
 use tracing::error;
 
 use crate::core::physical_expr::{Literal, PhysicalExpr, TernaryExpr};
-use crate::core::{DataType, GenericRow, Row, Value};
+use crate::core::{DataType, Row, Value};
 use crate::error::Result;
 
 #[derive(Debug)]
@@ -30,16 +30,16 @@ impl RegExpExtract {
 }
 
 impl TernaryExpr for RegExpExtract {
-    fn child1(&self) -> &dyn PhysicalExpr {
-        self.subject.as_ref()
+    fn child1(&mut self) -> &mut dyn PhysicalExpr {
+        self.subject.as_mut()
     }
 
-    fn child2(&self) -> &dyn PhysicalExpr {
-        self.regexp.as_ref()
+    fn child2(&mut self) -> &mut dyn PhysicalExpr {
+        self.regexp.as_mut()
     }
 
-    fn child3(&self) -> &dyn PhysicalExpr {
-        self.idx.as_ref()
+    fn child3(&mut self) -> &mut dyn PhysicalExpr {
+        self.idx.as_mut()
     }
 
     fn null_safe_eval(&self, subject: Value, regexp: Value, idx: Value) -> Result<Value> {
@@ -73,20 +73,14 @@ impl PhysicalExpr for RegExpExtract {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         self.eval_ternary(input)
     }
 }
 
 fn compile_literal_regexp(regexp: &dyn PhysicalExpr) -> Option<Regex> {
     let literal = regexp.as_any().downcast_ref::<Literal>()?;
-    let value = match literal.eval(&GenericRow::new(Vec::new())) {
-        Ok(value) => value,
-        Err(err) => {
-            error!("failed to evaluate regexp literal: {err}");
-            return None;
-        }
-    };
+    let value = literal.value();
     if value.is_null() {
         return None;
     }

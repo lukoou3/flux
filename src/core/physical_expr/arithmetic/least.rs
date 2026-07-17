@@ -30,9 +30,9 @@ impl PhysicalExpr for Least {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         let mut result = Value::Null;
-        for child in &self.children {
+        for child in &mut self.children {
             let value = child.eval(input)?;
             if value.is_null() {
                 continue;

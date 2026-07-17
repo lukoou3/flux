@@ -24,16 +24,16 @@ impl StringReplace {
 }
 
 impl TernaryExpr for StringReplace {
-    fn child1(&self) -> &dyn PhysicalExpr {
-        self.str.as_ref()
+    fn child1(&mut self) -> &mut dyn PhysicalExpr {
+        self.str.as_mut()
     }
 
-    fn child2(&self) -> &dyn PhysicalExpr {
-        self.search.as_ref()
+    fn child2(&mut self) -> &mut dyn PhysicalExpr {
+        self.search.as_mut()
     }
 
-    fn child3(&self) -> &dyn PhysicalExpr {
-        self.replace.as_ref()
+    fn child3(&mut self) -> &mut dyn PhysicalExpr {
+        self.replace.as_mut()
     }
 
     fn null_safe_eval(&self, str: Value, search: Value, replace: Value) -> Result<Value> {
@@ -57,7 +57,7 @@ impl PhysicalExpr for StringReplace {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         self.eval_ternary(input)
     }
 }

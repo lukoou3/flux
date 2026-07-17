@@ -14,6 +14,10 @@ impl Literal {
     pub fn new(value: Value, data_type: DataType) -> Self {
         Self { value, data_type }
     }
+
+    pub fn value(&self) -> &Value {
+        &self.value
+    }
 }
 
 impl PhysicalExpr for Literal {
@@ -25,7 +29,7 @@ impl PhysicalExpr for Literal {
         &self.data_type
     }
 
-    fn eval(&self, _input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, _input: &dyn Row) -> Result<Value> {
         Ok(self.value.clone())
     }
 }

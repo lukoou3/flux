@@ -24,7 +24,7 @@ impl PhysicalExpr for Not {
         &DataType::Boolean
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         match self.child.eval(input)? {
             Value::Null => Ok(Value::Null),
             Value::Boolean(value) => Ok(Value::Boolean(!value)),

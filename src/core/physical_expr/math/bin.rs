@@ -30,7 +30,7 @@ impl PhysicalExpr for Bin {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         Ok(match self.child.eval(input)? {
             Value::Null => Value::Null,
             Value::Int(value) => Value::string(i32_to_binary_string(value, self.padding)),

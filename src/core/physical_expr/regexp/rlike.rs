@@ -4,7 +4,7 @@ use regex::Regex;
 use tracing::error;
 
 use crate::core::physical_expr::{Literal, PhysicalExpr};
-use crate::core::{DataType, GenericRow, Row, Value};
+use crate::core::{DataType, Row, Value};
 use crate::error::Result;
 
 #[derive(Debug)]
@@ -30,7 +30,7 @@ impl PhysicalExpr for RLike {
         &DataType::Boolean
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         let left_value = self.expr.eval(input)?;
         if left_value.is_null() {
             return Ok(Value::Null);
@@ -57,13 +57,7 @@ impl PhysicalExpr for RLike {
 
 fn compile_literal_regexp(pattern: &dyn PhysicalExpr) -> Option<Regex> {
     let literal = pattern.as_any().downcast_ref::<Literal>()?;
-    let value = match literal.eval(&GenericRow::new(Vec::new())) {
-        Ok(value) => value,
-        Err(err) => {
-            error!("failed to evaluate regexp literal: {err}");
-            return None;
-        }
-    };
+    let value = literal.value();
     if value.is_null() {
         return None;
     }

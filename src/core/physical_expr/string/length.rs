@@ -20,8 +20,8 @@ impl Length {
 }
 
 impl UnaryExpr for Length {
-    fn child(&self) -> &dyn PhysicalExpr {
-        self.child.as_ref()
+    fn child(&mut self) -> &mut dyn PhysicalExpr {
+        self.child.as_mut()
     }
 
     fn null_safe_eval(&self, value: Value) -> Result<Value> {
@@ -42,7 +42,7 @@ impl PhysicalExpr for Length {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         self.eval_unary(input)
     }
 }

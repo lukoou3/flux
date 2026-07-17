@@ -27,14 +27,14 @@ impl Projection {
         Self::new(expressions)
     }
 
-    pub fn apply(&self, input: &dyn Row) -> Result<GenericRow> {
+    pub fn apply(&mut self, input: &dyn Row) -> Result<GenericRow> {
         let mut row = GenericRow::new_with_size(self.exprs.len());
         self.apply_target(&mut row, input)?;
         Ok(row)
     }
 
-    pub fn apply_target(&self, row: &mut GenericRow, input: &dyn Row) -> Result<()> {
-        for (index, expr) in self.exprs.iter().enumerate() {
+    pub fn apply_target(&mut self, row: &mut GenericRow, input: &dyn Row) -> Result<()> {
+        for (index, expr) in self.exprs.iter_mut().enumerate() {
             row.update(index, expr.eval(input)?);
         }
         Ok(())

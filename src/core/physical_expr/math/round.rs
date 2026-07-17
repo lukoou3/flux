@@ -22,12 +22,12 @@ impl Round {
 }
 
 impl BinaryExpr for Round {
-    fn left(&self) -> &dyn PhysicalExpr {
-        self.child.as_ref()
+    fn left(&mut self) -> &mut dyn PhysicalExpr {
+        self.child.as_mut()
     }
 
-    fn right(&self) -> &dyn PhysicalExpr {
-        self.scale.as_ref()
+    fn right(&mut self) -> &mut dyn PhysicalExpr {
+        self.scale.as_mut()
     }
 
     fn null_safe_eval(&self, child: Value, scale: Value) -> Result<Value> {
@@ -45,7 +45,7 @@ impl PhysicalExpr for Round {
         &self.data_type
     }
 
-    fn eval(&self, input: &dyn Row) -> Result<Value> {
+    fn eval(&mut self, input: &dyn Row) -> Result<Value> {
         self.eval_binary(input)
     }
 }
