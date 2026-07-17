@@ -211,6 +211,28 @@ mod tests {
     }
 
     #[test]
+    fn expression_root_runs_json_functions() {
+        let schema = parse_schema("payload string").unwrap();
+        let plan = QueryPlan::compile(
+            "select get_json_object(payload, '$.name') as name, get_json_int(payload, '$.age') as age, from_json(payload, 'name string, age int').age as parsed_age from tbl",
+            &schema,
+        )
+        .unwrap();
+        assert_eq!(plan.output_schema().to_string(), "name string, age long, parsed_age int");
+
+        let mut transform = plan.create_transform().unwrap();
+        let input = GenericRow::new(vec![Value::string(r#"{"name":"Alice","age":"42"}"#)]);
+        let mut collector = TestCollector::default();
+
+        transform.process(RowView::borrowed(&input), &mut collector).unwrap();
+
+        let output = collector.row.unwrap();
+        assert_eq!(output.get_string(0).unwrap(), "Alice");
+        assert_eq!(output.get_long(1).unwrap(), 42);
+        assert_eq!(output.get_int(2).unwrap(), 42);
+    }
+
+    #[test]
     fn expression_root_runs_concat_split_and_split_part() {
         let schema = parse_schema("first string, middle string, last string, path string").unwrap();
         let plan = QueryPlan::compile(

@@ -10,6 +10,7 @@ use crate::core::{DataType, Field, GenericRow, RowRef, Schema, Value};
 use crate::error::{Error, Result};
 use crate::format::Decoder;
 
+#[derive(Debug)]
 pub struct JsonDecoder {
     row_visitor: RowVisitor,
 }
