@@ -164,7 +164,7 @@ fn coerce_orderable_children(children: Vec<Expr>, build: impl FnOnce(Vec<Expr>) 
         .iter()
         .map(|child| child.data_type().cloned())
         .collect::<Option<Vec<_>>>()?;
-    let common_type = find_wider_common_type(types)?;
+    let common_type = find_wider_type_without_string_promotion(types)?;
     if !common_type.is_orderable() {
         return None;
     }
@@ -463,6 +463,12 @@ fn find_wider_common_type(types: Vec<DataType>) -> Option<DataType> {
         .fold(Some(DataType::Null), |result, current| {
             result.and_then(|data_type| find_wider_type_for_two(data_type, current))
         })
+}
+
+fn find_wider_type_without_string_promotion(types: Vec<DataType>) -> Option<DataType> {
+    types.into_iter().fold(Some(DataType::Null), |result, current| {
+        result.and_then(|data_type| find_tightest_common_type(data_type, current))
+    })
 }
 
 fn find_wider_type_for_two(left: DataType, right: DataType) -> Option<DataType> {
