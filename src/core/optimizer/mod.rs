@@ -12,7 +12,12 @@ pub struct Optimizer {
 impl Optimizer {
     pub fn new() -> Self {
         Self {
-            rules: vec![Box::new(ConstantFolding), Box::new(SimplifyCasts), Box::new(OptimizeIn)],
+            rules: vec![
+                Box::new(ConstantFolding),
+                Box::new(SimplifyCasts),
+                Box::new(OptimizeIn),
+                Box::new(EliminateSubqueryAliases),
+            ],
         }
     }
 

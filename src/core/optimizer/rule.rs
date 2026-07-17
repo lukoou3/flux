@@ -2,9 +2,9 @@ use std::collections::HashSet;
 use std::fmt::Debug;
 
 use crate::core::expr::{Cast, Expr, If, In, InSet, Literal};
-use crate::core::logical_plan::LogicalPlan;
+use crate::core::logical_plan::{LogicalPlan, SubqueryAlias};
 use crate::core::physical_expr::create_physical_expr;
-use crate::core::tree_node::Transformed;
+use crate::core::tree_node::{Transformed, TreeNode};
 use crate::core::{DataType, GenericRow, Value};
 use crate::error::{Error, Result};
 
@@ -108,6 +108,22 @@ fn literal_value(expr: &Expr) -> Result<Value> {
     match expr {
         Expr::Literal(Literal { value, .. }) => Ok(value.clone()),
         expr => Err(Error::message(format!("expected literal expression, got {}", expr.sql()))),
+    }
+}
+
+#[derive(Debug)]
+pub struct EliminateSubqueryAliases;
+
+impl OptimizerRule for EliminateSubqueryAliases {
+    fn optimize(&self, plan: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
+        plan.transform_up(|plan| match plan {
+            LogicalPlan::SubqueryAlias(SubqueryAlias { child, .. }) => Ok(Transformed::yes((*child).clone())),
+            plan => Ok(Transformed::no(plan)),
+        })
+    }
+
+    fn name(&self) -> &str {
+        "EliminateSubqueryAliases"
     }
 }
 
