@@ -1,5 +1,5 @@
 use crate::core::analysis::{
-    AnalyzerRule, ResolveAliases, ResolveFunctions, ResolveReferences, ResolveRelations, type_coercion_rules,
+    AnalyzerRule, ResolveAliases, ResolveFunctions, ResolveGenerate, ResolveReferences, ResolveRelations, type_coercion_rules,
 };
 use crate::core::expr::Expr;
 use crate::core::logical_plan::{Aggregate, Filter, LogicalPlan};
@@ -16,6 +16,7 @@ impl Analyzer {
         let mut rules: Vec<Box<dyn AnalyzerRule>> = vec![
             Box::new(ResolveRelations::new(session)),
             Box::new(ResolveReferences),
+            Box::new(ResolveGenerate),
             Box::new(ResolveFunctions),
             Box::new(ResolveAliases),
         ];

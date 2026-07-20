@@ -421,6 +421,25 @@ mod tests {
     }
 
     #[test]
+    fn query_runs_lateral_view_explode() {
+        let schema = parse_schema("id int, tags array<string>").unwrap();
+        let plan = QueryPlan::compile("select id, item from tbl lateral view explode(tags) e as item", &schema).unwrap();
+        assert_eq!(plan.output_schema().to_string(), "id int, item string");
+
+        let mut transform = plan.create_transform().unwrap();
+        let input = GenericRow::new(vec![Value::int(1), Value::array(vec![Value::string("red"), Value::string("blue")])]);
+        let mut collector = VecCollector::default();
+
+        transform.process(RowView::borrowed(&input), &mut collector).unwrap();
+
+        assert_eq!(collector.rows.len(), 2);
+        assert_eq!(collector.rows[0].get_int(0).unwrap(), 1);
+        assert_eq!(collector.rows[0].get_string(1).unwrap(), "red");
+        assert_eq!(collector.rows[1].get_int(0).unwrap(), 1);
+        assert_eq!(collector.rows[1].get_string(1).unwrap(), "blue");
+    }
+
+    #[test]
     fn reject_aggregate_plan() {
         let schema = parse_schema("id int").unwrap();
         let aggregate = LogicalPlan::Aggregate(Aggregate::new(

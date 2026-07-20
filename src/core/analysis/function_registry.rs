@@ -3,7 +3,7 @@ use std::sync::{LazyLock, RwLock};
 
 use crate::core::DataType;
 use crate::core::expr::{
-    Bin, BitwiseNot, CaseWhen, Ceil, Coalesce, Concat, ConcatWs, Expr, Floor, GetArrayItem, GetJsonInt, GetJsonObject,
+    Bin, BitwiseNot, CaseWhen, Ceil, Coalesce, Concat, ConcatWs, Explode, Expr, Floor, GetArrayItem, GetJsonInt, GetJsonObject,
     GetStructField, Greatest, If, JsonToStructs, Least, Length, Lower, Pow, RegExpExtract, RegExpReplace, Round, SplitPart,
     StringReplace, StringSplit, StringTrim, Substring, UnaryMinus, Upper,
 };
@@ -113,6 +113,7 @@ fn builtin_function_registry() -> FunctionRegistry {
         "get_json_object" | "get_json_string" => GetJsonObject::try_new,
         "get_json_int" => GetJsonInt::try_new,
         "from_json" => JsonToStructs::try_new,
+        "explode" => Explode::try_new,
     );
 
     register_cast_aliases!(

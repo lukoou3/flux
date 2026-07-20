@@ -155,6 +155,17 @@ impl AnalyzerRule for ResolveFunctions {
                     Expr::UnresolvedFunction(function) if function.arguments.iter().all(Expr::resolved) => {
                         lookup_function(&function.name, function.arguments).map(Transformed::yes)
                     }
+                    Expr::UnresolvedGenerator(generator) if generator.arguments.iter().all(Expr::resolved) => {
+                        let name = generator.name;
+                        let expr = lookup_function(&name, generator.arguments)?;
+                        match expr {
+                            Expr::Generator(_) => Ok(Transformed::yes(expr)),
+                            expr => Err(Error::message(format!(
+                                "{name} is expected to be a generator, but resolved to {}",
+                                expr.sql()
+                            ))),
+                        }
+                    }
                     expr => Ok(Transformed::no(expr)),
                 })
             }),
@@ -163,6 +174,58 @@ impl AnalyzerRule for ResolveFunctions {
 
     fn name(&self) -> &str {
         "ResolveFunctions"
+    }
+}
+
+#[derive(Debug)]
+pub struct ResolveGenerate;
+
+impl AnalyzerRule for ResolveGenerate {
+    fn analyze(&self, plan: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
+        plan.transform_up(|plan| match plan {
+            LogicalPlan::Generate(generate) if !generate.child.resolved() || !generate.generator.resolved() => {
+                Ok(Transformed::no(LogicalPlan::Generate(generate)))
+            }
+            LogicalPlan::Generate(mut generate) if !generate.resolved() => {
+                let Expr::Generator(generator) = &generate.generator else {
+                    return Ok(Transformed::no(LogicalPlan::Generate(generate)));
+                };
+
+                let element_attrs = generator.element_schema().to_attributes();
+                let aliases = generate
+                    .generator_output
+                    .iter()
+                    .map(|expr| match expr {
+                        Expr::UnresolvedAttribute(parts) => Ok(parts.join(".")),
+                        expr => Err(Error::message(format!("generator output should be unresolved attribute, got {expr:?}"))),
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+
+                let generator_output = if aliases.len() == element_attrs.len() {
+                    aliases
+                        .into_iter()
+                        .zip(element_attrs)
+                        .map(|(name, attribute)| Expr::AttributeReference(attribute.with_name(name)))
+                        .collect()
+                } else if aliases.is_empty() {
+                    element_attrs.into_iter().map(Expr::AttributeReference).collect()
+                } else {
+                    return Err(Error::message(format!(
+                        "the number of aliases supplied in AS does not match generator output columns: expected {}, got {}",
+                        element_attrs.len(),
+                        aliases.len()
+                    )));
+                };
+
+                generate.generator_output = generator_output;
+                Ok(Transformed::yes(LogicalPlan::Generate(generate)))
+            }
+            plan => Ok(Transformed::no(plan)),
+        })
+    }
+
+    fn name(&self) -> &str {
+        "ResolveGenerate"
     }
 }
 

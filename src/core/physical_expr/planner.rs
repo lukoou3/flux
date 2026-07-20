@@ -32,6 +32,9 @@ pub fn create_physical_expr(expr: &Expr) -> Result<Box<dyn PhysicalExpr>> {
             create_physical_expr(&like.pattern)?,
         ))),
         Expr::ScalarFunction(function) => function.create_physical_expr(),
+        Expr::Generator(_) => Err(Error::message(format!(
+            "generator expression cannot be planned as a scalar physical expression: {expr:?}"
+        ))),
         Expr::BinaryOperator(BinaryOperator { left, op, right }) => create_binary_physical_expr(left, *op, right),
         Expr::UnresolvedAttribute(_)
         | Expr::UnresolvedStar(_)

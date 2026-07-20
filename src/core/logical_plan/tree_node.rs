@@ -1,5 +1,5 @@
 use crate::core::expr::Expr;
-use crate::core::logical_plan::{Aggregate, Expression, Filter, Join, LogicalPlan, Project, SubqueryAlias};
+use crate::core::logical_plan::{Aggregate, Expression, Filter, Generate, Join, LogicalPlan, Project, SubqueryAlias};
 use crate::core::tree_node::{Transformed, TreeNode, TreeNodeContainer, TreeNodeRecursion};
 use crate::error::Result;
 
@@ -25,6 +25,23 @@ impl TreeNode for LogicalPlan {
             LogicalPlan::Filter(Filter { condition, child }) => child
                 .map_elements(f)?
                 .update_data(|child| LogicalPlan::Filter(Filter { condition, child })),
+            LogicalPlan::Generate(Generate {
+                generator,
+                unrequired_child_index,
+                outer,
+                qualifier,
+                generator_output,
+                child,
+            }) => child.map_elements(f)?.update_data(|child| {
+                LogicalPlan::Generate(Generate {
+                    generator,
+                    unrequired_child_index,
+                    outer,
+                    qualifier,
+                    generator_output,
+                    child,
+                })
+            }),
             LogicalPlan::Join(Join {
                 left,
                 right,
@@ -77,6 +94,25 @@ impl LogicalPlan {
             LogicalPlan::Filter(Filter { condition, child }) => {
                 f(condition)?.update_data(|condition| LogicalPlan::Filter(Filter { condition, child }))
             }
+            LogicalPlan::Generate(Generate {
+                generator,
+                unrequired_child_index,
+                outer,
+                qualifier,
+                generator_output,
+                child,
+            }) => (generator, generator_output)
+                .map_elements(f)?
+                .update_data(|(generator, generator_output)| {
+                    LogicalPlan::Generate(Generate {
+                        generator,
+                        unrequired_child_index,
+                        outer,
+                        qualifier,
+                        generator_output,
+                        child,
+                    })
+                }),
             LogicalPlan::Join(Join {
                 left,
                 right,

@@ -215,6 +215,7 @@ mod tests {
             LogicalPlan::LookupRelation(_) => true,
             LogicalPlan::Project(project) => contains_lookup_relation(&project.child),
             LogicalPlan::Filter(filter) => contains_lookup_relation(&filter.child),
+            LogicalPlan::Generate(generate) => contains_lookup_relation(&generate.child),
             LogicalPlan::Aggregate(aggregate) => contains_lookup_relation(&aggregate.child),
             LogicalPlan::SubqueryAlias(alias) => contains_lookup_relation(&alias.child),
             LogicalPlan::Join(join) => contains_lookup_relation(&join.left) || contains_lookup_relation(&join.right),

@@ -15,6 +15,7 @@ pub enum LogicalPlan {
     LookupRelation(LookupRelation),
     Project(Project),
     Filter(Filter),
+    Generate(Generate),
     Join(Join),
     SubqueryAlias(SubqueryAlias),
     Expression(Expression),
@@ -30,6 +31,7 @@ impl LogicalPlan {
             | LogicalPlan::LookupRelation(_) => Vec::new(),
             LogicalPlan::Project(Project { child, .. })
             | LogicalPlan::Filter(Filter { child, .. })
+            | LogicalPlan::Generate(Generate { child, .. })
             | LogicalPlan::SubqueryAlias(SubqueryAlias { child, .. })
             | LogicalPlan::Expression(Expression { child, .. })
             | LogicalPlan::Aggregate(Aggregate { child, .. }) => vec![child.as_ref()],
@@ -46,6 +48,11 @@ impl LogicalPlan {
             | LogicalPlan::SubqueryAlias(_) => Vec::new(),
             LogicalPlan::Project(Project { project_list, .. }) => project_list.iter().collect(),
             LogicalPlan::Filter(Filter { condition, .. }) => vec![condition],
+            LogicalPlan::Generate(Generate {
+                generator,
+                generator_output,
+                ..
+            }) => std::iter::once(generator).chain(generator_output).collect(),
             LogicalPlan::Join(Join { condition, .. }) => condition.iter().collect(),
             LogicalPlan::Expression(Expression { expr, .. }) => vec![expr],
             LogicalPlan::Aggregate(Aggregate {
@@ -59,6 +66,12 @@ impl LogicalPlan {
     pub fn resolved(&self) -> bool {
         match self {
             LogicalPlan::UnresolvedRelation(_) => false,
+            LogicalPlan::Generate(generate) => {
+                generate.generator.resolved()
+                    && generate.generator_output.iter().all(Expr::resolved)
+                    && generate.child.resolved()
+                    && generate.generator_output_check()
+            }
             _ => self.expressions().iter().all(|expr| expr.resolved()) && self.children_resolved(),
         }
     }
@@ -76,6 +89,7 @@ impl LogicalPlan {
                 project_list.iter().map(project_expr_to_attribute).collect::<Result<Vec<_>>>()
             }
             LogicalPlan::Filter(Filter { child, .. }) => child.output(),
+            LogicalPlan::Generate(generate) => generate.output(),
             LogicalPlan::Join(Join { left, right, .. }) => {
                 let mut output = left.output()?;
                 output.extend(right.output()?);
@@ -150,6 +164,82 @@ pub struct Filter {
 impl Filter {
     pub fn new(condition: Expr, child: Arc<LogicalPlan>) -> Self {
         Self { condition, child }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct Generate {
+    pub generator: Expr,
+    pub unrequired_child_index: Vec<usize>,
+    pub outer: bool,
+    pub qualifier: Option<String>,
+    pub generator_output: Vec<Expr>,
+    pub child: Arc<LogicalPlan>,
+}
+
+impl Generate {
+    pub fn new(
+        generator: Expr,
+        unrequired_child_index: Vec<usize>,
+        outer: bool,
+        qualifier: Option<String>,
+        generator_output: Vec<Expr>,
+        child: Arc<LogicalPlan>,
+    ) -> Self {
+        Self {
+            generator,
+            unrequired_child_index,
+            outer,
+            qualifier,
+            generator_output,
+            child,
+        }
+    }
+
+    pub fn output(&self) -> Result<Vec<AttributeReference>> {
+        let mut output = self
+            .child
+            .output()?
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, attribute)| {
+                if self.unrequired_child_index.contains(&index) {
+                    None
+                } else {
+                    Some(attribute)
+                }
+            })
+            .collect::<Vec<_>>();
+        output.extend(self.qualified_generator_output()?);
+        Ok(output)
+    }
+
+    pub fn resolved(&self) -> bool {
+        self.generator.resolved()
+            && self.generator_output.iter().all(Expr::resolved)
+            && self.child.resolved()
+            && self.generator_output_check()
+    }
+
+    pub fn generator_output_check(&self) -> bool {
+        match &self.generator {
+            Expr::Generator(generator) => generator.element_schema().len() == self.generator_output.len(),
+            _ => false,
+        }
+    }
+
+    fn qualified_generator_output(&self) -> Result<Vec<AttributeReference>> {
+        let qualifier = self.qualifier.clone().map(|qualifier| vec![qualifier]);
+        self.generator_output
+            .iter()
+            .map(project_expr_to_attribute)
+            .map(|result| {
+                result.map(|attribute| match &qualifier {
+                    Some(qualifier) => attribute.with_qualifier(qualifier.clone()),
+                    None => attribute,
+                })
+            })
+            .collect()
     }
 }
 

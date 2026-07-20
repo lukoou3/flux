@@ -6,12 +6,15 @@ single_table_schema = { SOI ~ col_type_list ~ EOI }
 query_primary = {
     select_clause
     ~ from_clause?
+    ~ lateral_view?
     ~ where_clause?
 }
 
 select_clause = { ^"select" ~ named_expression_seq }
 from_clause = { ^"from" ~ relation }
 where_clause = { ^"where" ~ boolean_expression }
+lateral_view = { ^"lateral" ~ ^"view" ~ OUTER? ~ identifier ~ function_args ~ identifier ~ (^"as"? ~ lateral_view_col_name ~ ("," ~ lateral_view_col_name)* )? }
+lateral_view_col_name = { !main_keyword ~ identifier }
 
 relation = { relation_primary ~ join_relation* }
 join_relation = {
@@ -132,6 +135,7 @@ STRING = ${
 
 NOT = { ^"not" | "!" }
 NULL = { ^"null" }
+OUTER = { ^"outer" }
 PLUS = { "+" }
 MINUS = { "-" }
 ASTERISK = { "*" }
@@ -159,6 +163,7 @@ GTE = { ">=" | "!<" }
 main_keyword = @{
     (
         ^"from"
+        | ^"lateral"
         | ^"where"
         | ^"group"
         | ^"order"

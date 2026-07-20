@@ -4,8 +4,8 @@ use std::sync::Arc;
 use crate::config::BuildContext;
 use crate::connector::LookupFunction;
 use crate::core::expr::{AttributeReference, BinaryOperator, BoundReference, Expr, Operator};
-use crate::core::logical_plan::{Aggregate, Expression, Filter, Join, JoinType, LogicalPlan, Project, SubqueryAlias};
-use crate::core::physical_expr::{Predicate, Projection};
+use crate::core::logical_plan::{Aggregate, Expression, Filter, Generate, Join, JoinType, LogicalPlan, Project, SubqueryAlias};
+use crate::core::physical_expr::{PhysicalGenerator, Predicate, Projection};
 use crate::core::{Field, GenericRow, JoinedRow, Row, RowView, Schema};
 use crate::error::{Error, Result};
 use crate::runtime::RuntimeContext;
@@ -100,6 +100,49 @@ impl ProcessOperator for ProjectOperator {
 }
 
 #[derive(Debug)]
+struct GenerateOperator {
+    generator: Box<dyn PhysicalGenerator>,
+    null_row: GenericRow,
+    outer: bool,
+    next: Box<dyn ProcessOperator>,
+}
+
+impl GenerateOperator {
+    fn new(generator: Box<dyn PhysicalGenerator>, output_len: usize, outer: bool, next: Box<dyn ProcessOperator>) -> Self {
+        Self {
+            generator,
+            null_row: GenericRow::new_with_size(output_len),
+            outer,
+            next,
+        }
+    }
+}
+
+impl ProcessOperator for GenerateOperator {
+    fn open(&mut self, context: &RuntimeContext) -> Result<()> {
+        self.next.open(context)
+    }
+
+    fn process(&mut self, row: &dyn Row, collector: &mut dyn Collector) -> Result<()> {
+        let rows = self.generator.generate(row)?;
+        if rows.is_empty() && self.outer {
+            let joined = JoinedRow::new(row, &self.null_row);
+            return self.next.process(&joined, collector);
+        }
+
+        for generated in rows {
+            let joined = JoinedRow::new(row, generated);
+            self.next.process(&joined, collector)?;
+        }
+        Ok(())
+    }
+
+    fn close(&mut self) -> Result<()> {
+        self.next.close()
+    }
+}
+
+#[derive(Debug)]
 struct LookupJoinOperator {
     key_projection: Projection,
     key_row: GenericRow,
@@ -183,6 +226,26 @@ fn build_process_operator_chain_inner(
             LogicalPlan::Project(Project { project_list, child }) => {
                 let input = child.output()?;
                 next = Box::new(ProjectOperator::new(project_list, input, next)?);
+                current = Arc::unwrap_or_clone(child);
+            }
+            LogicalPlan::Generate(Generate {
+                generator,
+                outer,
+                generator_output,
+                child,
+                ..
+            }) => {
+                let input = child.output()?;
+                let generator = BoundReference::bind_reference(generator, input)?;
+                let Expr::Generator(generator) = generator else {
+                    return Err(Error::message("generate operator received unresolved generator expression"));
+                };
+                next = Box::new(GenerateOperator::new(
+                    generator.create_physical_generator()?,
+                    generator_output.len(),
+                    outer,
+                    next,
+                ));
                 current = Arc::unwrap_or_clone(child);
             }
             LogicalPlan::Expression(Expression { expr, child }) => {
@@ -350,6 +413,12 @@ pub(crate) fn validate_row_plan(plan: &LogicalPlan) -> Result<()> {
             "row process operator chain does not support aggregate plan; use aggregate transform instead",
         )),
         LogicalPlan::Join(join) => validate_lookup_join_plan(join),
+        LogicalPlan::Generate(generate) => {
+            if !generate.generator_output_check() {
+                return Err(Error::message("generate output column count does not match generator schema"));
+            }
+            validate_row_plan(generate.child.as_ref())
+        }
         LogicalPlan::LookupRelation(_) => Err(Error::message("row process operator chain does not support bare lookup relation")),
         _ => {
             for child in plan.children() {

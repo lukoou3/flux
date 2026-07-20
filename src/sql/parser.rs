@@ -4,8 +4,8 @@ use pest::iterators::{Pair, Pairs};
 use pest_derive::Parser;
 use std::sync::Arc;
 
-use crate::core::expr::{BitwiseNot, CaseWhen, Expr, Operator, UnaryMinus, UnresolvedExtractValue};
-use crate::core::logical_plan::{Filter, Join, JoinType, LogicalPlan, Project, SubqueryAlias};
+use crate::core::expr::{BitwiseNot, CaseWhen, Expr, Operator, UnaryMinus, UnresolvedExtractValue, UnresolvedGenerator};
+use crate::core::logical_plan::{Filter, Generate, Join, JoinType, LogicalPlan, Project, SubqueryAlias};
 use crate::core::{DataType, Field};
 use crate::error::{Error, Result};
 
@@ -107,6 +107,7 @@ fn parse_query_primary(pair: Pair<Rule>) -> Result<Ast> {
     let mut project_list = Vec::new();
     let mut child = LogicalPlan::OneRowRelation;
     let mut filter = None;
+    let mut lateral_view = None;
 
     for item in pair.into_inner() {
         match item.as_rule() {
@@ -124,8 +125,16 @@ fn parse_query_primary(pair: Pair<Rule>) -> Result<Ast> {
             Rule::where_clause => {
                 filter = Some(parse_expression(item)?);
             }
+            Rule::lateral_view => {
+                lateral_view = Some(parse_lateral_view(item)?);
+            }
             _ => {}
         }
+    }
+
+    if let Some(mut generate) = lateral_view {
+        generate.child = Arc::new(child);
+        child = LogicalPlan::Generate(generate);
     }
 
     if let Some(condition) = filter {
@@ -139,6 +148,33 @@ fn parse_query_primary(pair: Pair<Rule>) -> Result<Ast> {
         project_list,
         child: Arc::new(child),
     })))
+}
+
+fn parse_lateral_view(pair: Pair<Rule>) -> Result<Generate> {
+    let mut pairs = pair.into_inner();
+    let first = next_pair(&mut pairs, "lateral view generator")?;
+    let outer = first.as_rule() == Rule::OUTER;
+    let name_pair = if outer {
+        next_pair(&mut pairs, "lateral view generator name")?
+    } else {
+        first
+    };
+    let name = parse_identifier(name_pair)?.to_string();
+    let args_pair = next_pair(&mut pairs, "lateral view function arguments")?;
+    let arguments = args_pair.into_inner().map(parse_expression).collect::<Result<Vec<_>>>()?;
+    let table_name = parse_identifier(next_pair(&mut pairs, "lateral view table alias")?)?.to_string();
+    let generator_output = pairs
+        .map(|pair| parse_identifier(pair).map(|name| Expr::attr_quoted(name.to_string())))
+        .collect::<Result<Vec<_>>>()?;
+
+    Ok(Generate::new(
+        Expr::UnresolvedGenerator(UnresolvedGenerator { name, arguments }),
+        Vec::new(),
+        outer,
+        Some(table_name),
+        generator_output,
+        Arc::new(LogicalPlan::UnresolvedRelation(String::new())),
+    ))
 }
 
 fn parse_table_name_relation(pair: Pair<Rule>) -> Result<LogicalPlan> {
@@ -725,6 +761,23 @@ mod tests {
             panic!("expected join");
         };
         assert_eq!(join.join_type, JoinType::Inner);
+    }
+
+    #[test]
+    fn parse_single_lateral_view() {
+        let plan = parse_query("select id, item from tbl lateral view explode(tags) e as item").unwrap();
+        let LogicalPlan::Project(project) = plan else {
+            panic!("expected project");
+        };
+        assert!(matches!(project.child.as_ref(), LogicalPlan::Generate(_)));
+    }
+
+    #[test]
+    fn reject_multiple_lateral_views() {
+        assert!(
+            parse_query("select id from tbl lateral view explode(tags) e as item lateral view explode(tags) e2 as item2")
+                .is_err()
+        );
     }
 
     #[test]

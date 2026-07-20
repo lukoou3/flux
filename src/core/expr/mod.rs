@@ -11,6 +11,7 @@ use crate::error::{Error, Result};
 mod arithmetic;
 mod complex_type_extractor;
 mod conditional;
+mod generator;
 mod json;
 mod math;
 mod null;
@@ -23,6 +24,7 @@ mod tree_node;
 pub use arithmetic::*;
 pub use complex_type_extractor::*;
 pub use conditional::*;
+pub use generator::*;
 pub use json::*;
 pub use math::*;
 pub use null::*;
@@ -45,6 +47,7 @@ pub enum Expr {
     UnresolvedFunction(UnresolvedFunction),
     UnresolvedGenerator(UnresolvedGenerator),
     ScalarFunction(Box<dyn ScalarFunction>),
+    Generator(Box<dyn Generator>),
     Not(Box<Expr>),
     IsNull(Box<Expr>),
     IsNotNull(Box<Expr>),
@@ -192,6 +195,7 @@ impl Expr {
             }
             Expr::In(In { value, list }) => std::iter::once(value.as_ref()).chain(list).collect(),
             Expr::ScalarFunction(function) => function.args(),
+            Expr::Generator(generator) => generator.args(),
             Expr::UnresolvedFunction(UnresolvedFunction { arguments, .. })
             | Expr::UnresolvedGenerator(UnresolvedGenerator { arguments, .. }) => arguments.iter().collect(),
         }
@@ -280,6 +284,7 @@ impl Expr {
                 Ok(())
             }
             Expr::ScalarFunction(function) => function.check_input_data_types(),
+            Expr::Generator(generator) => generator.check_input_data_types(),
         }
     }
 
@@ -287,6 +292,7 @@ impl Expr {
         match self {
             Expr::Literal(_) => true,
             Expr::ScalarFunction(function) => function.foldable(),
+            Expr::Generator(_) => false,
             Expr::UnresolvedAttribute(_)
             | Expr::UnresolvedStar(_)
             | Expr::UnresolvedAlias(_)
@@ -308,6 +314,7 @@ impl Expr {
             Expr::Cast(cast) => Some(&cast.data_type),
             Expr::Literal(literal) => Some(&literal.data_type),
             Expr::ScalarFunction(function) => Some(function.data_type()),
+            Expr::Generator(generator) => Some(generator.data_type()),
             Expr::Not(_) | Expr::IsNull(_) | Expr::IsNotNull(_) | Expr::Like(_) | Expr::RLike(_) | Expr::In(_) => {
                 Some(&DataType::Boolean)
             }
@@ -376,6 +383,7 @@ impl Expr {
                 format!("{}({})", name, arguments.iter().map(Expr::sql).join(", "))
             }
             Expr::ScalarFunction(function) => function.sql(),
+            Expr::Generator(generator) => generator.sql(),
             Expr::Not(child) => format!("not {}", child.sql()),
             Expr::IsNull(child) => format!("{} is null", child.sql()),
             Expr::IsNotNull(child) => format!("{} is not null", child.sql()),

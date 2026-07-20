@@ -4,7 +4,7 @@ use itertools::Itertools;
 
 use crate::core::expr::Expr;
 
-use super::{Aggregate, Expression, Filter, Join, JoinType, LogicalPlan, Project, SubqueryAlias};
+use super::{Aggregate, Expression, Filter, Generate, Join, JoinType, LogicalPlan, Project, SubqueryAlias};
 
 impl fmt::Display for LogicalPlan {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -21,6 +21,7 @@ impl LogicalPlan {
             Self::LookupRelation(_) => "LookupRelation",
             Self::Project(_) => "Project",
             Self::Filter(_) => "Filter",
+            Self::Generate(_) => "Generate",
             Self::Join(_) => "Join",
             Self::SubqueryAlias(_) => "SubqueryAlias",
             Self::Expression(_) => "Expression",
@@ -43,6 +44,27 @@ impl LogicalPlan {
             }
             Self::Filter(Filter { condition, .. }) => {
                 format!("{}: {}", self.node_name(), condition.sql())
+            }
+            Self::Generate(Generate {
+                generator,
+                outer,
+                qualifier,
+                generator_output,
+                ..
+            }) => {
+                let outer = if *outer { "outer=true, " } else { "" };
+                let qualifier = qualifier
+                    .as_ref()
+                    .map(|qualifier| format!("qualifier={qualifier}, "))
+                    .unwrap_or_default();
+                format!(
+                    "{}: {}{}{}output=[{}]",
+                    self.node_name(),
+                    outer,
+                    qualifier,
+                    generator.sql(),
+                    expr_list(generator_output)
+                )
             }
             Self::Join(Join {
                 join_type, condition, ..
